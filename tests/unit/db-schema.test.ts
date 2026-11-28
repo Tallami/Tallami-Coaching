@@ -8,6 +8,7 @@ import {
   customers,
   exchangeRates,
   loginAttempts,
+  orders,
   sales,
   settings,
 } from "@/db/schema";
@@ -191,6 +192,29 @@ describe("database schema", () => {
       "sales_invoice_status_valid",
       "sales_invoice_type_valid",
     ]);
+  });
+
+  test("an order can go without the adult confirmation, and a sale starts without the unused-purchase reminder", async () => {
+    const [order] = await db
+      .insert(orders)
+      .values({
+        provider: "mercadopago",
+        buyerName: "Comprador sin casilla",
+        item: "vodRecorded",
+        amountUsdMinor: 3000,
+        arsPerUsd: "1500.0000",
+        amountArsMinor: 4_500_000,
+        locale: "es",
+        expiresAt: new Date("2026-11-27T13:00:00.000Z"),
+      })
+      .returning({ adultConfirmedAt: orders.adultConfirmedAt });
+    const [sale] = await db
+      .insert(sales)
+      .values(saleFor(customerId))
+      .returning({ unusedReminderSentAt: sales.unusedReminderSentAt });
+
+    expect(order.adultConfirmedAt).toBeNull();
+    expect(sale.unusedReminderSentAt).toBeNull();
   });
 
   test("a customer with sales cannot be deleted", async () => {

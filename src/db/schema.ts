@@ -52,6 +52,15 @@ import {
 } from "@/admin/catalog";
 import { MESSAGE_MAX_LENGTH, MESSAGE_SENDERS } from "@/chat/policy";
 import {
+  ARCA_ENVIRONMENTS,
+  VOUCHER_KINDS,
+  VOUCHER_STATUSES,
+  VOUCHER_TYPE_CODES,
+  type ArcaEnvironment,
+  type VoucherKind,
+  type VoucherStatus,
+} from "@/invoicing/policy";
+import {
   ORDER_STATUSES,
   PAYMENT_PROVIDERS,
   PRO_APPLICATION_STATUSES,
@@ -123,6 +132,8 @@ export const sales = pgTable(
     replayCodes: text("replay_codes"),
     /** Cuándo llegaron los códigos: desde ahí corren las 72 o 96 horas de entrega. */
     replayCodesSentAt: timestamptz("replay_codes_sent_at"),
+    /** Cuándo se le avisó al alumno que la compra sigue sin usar; `null` si todavía no. */
+    unusedReminderSentAt: timestamptz("unused_reminder_sent_at"),
     createdAt: timestamptz("created_at").notNull().defaultNow(),
     updatedAt: timestamptz("updated_at")
       .notNull()
@@ -572,8 +583,8 @@ export const orders = pgTable(
     amountArsMinor: bigint("amount_ars_minor", { mode: "number" }).notNull(),
     status: text("status").notNull().default("created"),
     providerPaymentId: text("provider_payment_id"),
-    /** Cuándo se tildó "soy mayor de edad o pago un adulto responsable". */
-    adultConfirmedAt: timestamptz("adult_confirmed_at").notNull(),
+    /** Cuándo se tildó "soy mayor de edad o pago un adulto responsable"; `null` en los pedidos sin esa casilla. */
+    adultConfirmedAt: timestamptz("adult_confirmed_at"),
     locale: text("locale").notNull(),
     saleId: uuid("sale_id").references(() => sales.id, { onDelete: "set null" }),
     proPaymentLinkId: uuid("pro_payment_link_id").references(() => proPaymentLinks.id, { onDelete: "set null" }),
@@ -673,6 +684,114 @@ export const messages = pgTable(
     index("messages_conversation_id_created_at_idx").on(t.conversationId, t.createdAt),
   ],
 ).enableRLS();
+
+// Facturación electrónica (`src/invoicing/`): los comprobantes que ARCA autoriza para cada venta, el
+// ticket de acceso de ARCA y el turno que ordena las emisiones. Los códigos y los plazos viven en
+// `src/invoicing/policy.ts`.
+
+/**
+ * Una Factura C o una Nota de Crédito C de una venta. Nace `pending` y pasa a `authorized` cuando ARCA
+ * le da el CAE. Mientras está pendiente, `number` es el número esperado y `attemptStartedAt` la hora del
+ * último pedido a ARCA: si el proceso se corta después de que ARCA autorizó, el próximo intento busca ese
+ * número y lo adopta en vez de pedir otro. Una venta tiene una sola factura (índice único parcial) y un
+ * número autorizado no se repite. Son registros fiscales: no se borran (ni con su venta).
+ */
+export const electronicVouchers = pgTable(
+  "electronic_vouchers",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    saleId: uuid("sale_id")
+      .notNull()
+      .references(() => sales.id, { onDelete: "restrict" }),
+    kind: text("kind").$type<VoucherKind>().notNull(),
+    /** El código de ARCA del comprobante (`CbteTipo`): 11 o 13, según `kind`. */
+    voucherType: integer("voucher_type").notNull(),
+    environment: text("environment").$type<ArcaEnvironment>().notNull(),
+    pointOfSale: integer("point_of_sale").notNull(),
+    /** El número autorizado, o el esperado mientras está pendiente (`null` antes del primer intento). */
+    number: integer("number"),
+    /** Fecha del comprobante (día de Argentina). */
+    issuedOn: date("issued_on").notNull(),
+    /** El importe en pesos, bruto, en centavos. */
+    amountArsMinor: bigint("amount_ars_minor", { mode: "number" }).notNull(),
+    serviceFrom: date("service_from").notNull(),
+    serviceTo: date("service_to").notNull(),
+    /** Vencimiento del pago (`FchVtoPago`): nunca antes de la fecha del comprobante. */
+    paymentDue: date("payment_due").notNull(),
+    cae: text("cae"),
+    caeDueOn: date("cae_due_on"),
+    /** La factura que anula una nota de crédito; `null` en una factura. */
+    associatedVoucherId: uuid("associated_voucher_id").references((): AnyPgColumn => electronicVouchers.id, {
+      onDelete: "restrict",
+    }),
+    status: text("status").$type<VoucherStatus>().notNull().default("pending"),
+    /** Emitida más de 10 días después del cobro, con la fecha del día de emisión. */
+    late: boolean("late").notNull().default(false),
+    attempts: integer("attempts").notNull().default(0),
+    /** Por qué quedó pendiente: el motivo de ARCA o el tipo de falla. Nunca secretos ni datos del alumno. */
+    lastError: text("last_error"),
+    attemptStartedAt: timestamptz("attempt_started_at"),
+    /** Desde cuándo el alumno lo ve y lo puede bajar en su portal; `null` si no se le compartió. */
+    sharedAt: timestamptz("shared_at"),
+    createdAt: timestamptz("created_at").notNull().defaultNow(),
+    updatedAt: timestamptz("updated_at")
+      .notNull()
+      .defaultNow()
+      .$onUpdate(() => new Date()),
+  },
+  (t) => [
+    check("electronic_vouchers_kind_valid", oneOf(t.kind, VOUCHER_KINDS)),
+    check("electronic_vouchers_status_valid", oneOf(t.status, VOUCHER_STATUSES)),
+    check("electronic_vouchers_environment_valid", oneOf(t.environment, ARCA_ENVIRONMENTS)),
+    check(
+      "electronic_vouchers_type_matches_kind",
+      sql`(${t.kind} = 'invoice' and ${t.voucherType} = ${sql.raw(String(VOUCHER_TYPE_CODES.invoice))})
+        or (${t.kind} = 'credit_note' and ${t.voucherType} = ${sql.raw(String(VOUCHER_TYPE_CODES.credit_note))})`,
+    ),
+    check("electronic_vouchers_amount_positive", sql`${t.amountArsMinor} > 0`),
+    check("electronic_vouchers_point_of_sale_positive", sql`${t.pointOfSale} > 0`),
+    check("electronic_vouchers_number_positive", sql`${t.number} is null or ${t.number} > 0`),
+    check("electronic_vouchers_attempts_not_negative", sql`${t.attempts} >= 0`),
+    check("electronic_vouchers_service_period_valid", sql`${t.serviceFrom} <= ${t.serviceTo}`),
+    check(
+      "electronic_vouchers_authorized_needs_data",
+      sql`${t.status} <> 'authorized' or (${t.number} is not null and ${t.cae} is not null and ${t.caeDueOn} is not null)`,
+    ),
+    check(
+      "electronic_vouchers_credit_note_needs_invoice",
+      sql`(${t.kind} = 'credit_note') = (${t.associatedVoucherId} is not null)`,
+    ),
+    // Una venta, una factura: ni un aviso repetido, ni un reintento, ni dos procesos a la vez hacen otra.
+    uniqueIndex("electronic_vouchers_sale_invoice_unique").on(t.saleId).where(sql`${t.kind} = 'invoice'`),
+    uniqueIndex("electronic_vouchers_authorized_number_unique")
+      .on(t.environment, t.pointOfSale, t.voucherType, t.number)
+      .where(sql`${t.status} = 'authorized'`),
+    index("electronic_vouchers_status_idx").on(t.status),
+    index("electronic_vouchers_sale_id_idx").on(t.saleId),
+    index("electronic_vouchers_associated_voucher_id_idx").on(t.associatedVoucherId),
+  ],
+).enableRLS();
+
+/**
+ * El ticket de acceso de ARCA (WSAA) de cada ambiente y CUIT, para que todas las instancias del sitio usen
+ * el mismo: dura 12 horas y ARCA no da otro enseguida. El token y la firma son secretos: solo viven acá.
+ */
+export const arcaTickets = pgTable("arca_tickets", {
+  key: text("key").primaryKey(),
+  token: text("token").notNull(),
+  sign: text("sign").notNull(),
+  expiresAt: timestamptz("expires_at").notNull(),
+}).enableRLS();
+
+/**
+ * El turno de emisión: una sola fila. Quien emite lo toma (`holder`) hasta `expiresAt` y lo suelta al
+ * terminar; si se corta, vence solo. Así las emisiones van de a una sin una transacción larga.
+ */
+export const invoicingTurn = pgTable("invoicing_turn", {
+  id: text("id").primaryKey(),
+  holder: text("holder"),
+  expiresAt: timestamptz("expires_at"),
+}).enableRLS();
 
 export type Customer = typeof customers.$inferSelect;
 export type NewCustomer = typeof customers.$inferInsert;

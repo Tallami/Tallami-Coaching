@@ -38,6 +38,9 @@ const PAYMENT_TABLES = ["orders", "pro_applications", "pro_payment_links", "site
 /** Las tablas de los mensajes entre el alumno y Tallami. */
 const CHAT_TABLES = ["conversations", "messages"];
 
+/** Las tablas de la facturación electrónica: comprobantes, el ticket de acceso de ARCA y el turno de emisión. */
+const INVOICING_TABLES = ["electronic_vouchers", "arca_tickets", "invoicing_turn"];
+
 /** Las tablas que exporta el schema de Drizzle. */
 function schemaTables(): PgTable[] {
   const tables: PgTable[] = [];
@@ -101,6 +104,12 @@ describe("row level security", () => {
     const names = schemaTables().map(getTableName);
 
     expect(names).toEqual(expect.arrayContaining(CHAT_TABLES));
+  });
+
+  test("the three tables of the electronic invoicing are in the schema", () => {
+    const names = schemaTables().map(getTableName);
+
+    expect(names).toEqual(expect.arrayContaining(INVOICING_TABLES));
   });
 
   test("every table of the schema declares row level security, so a new table cannot skip it", () => {
@@ -215,6 +224,18 @@ describe("row level security at work", () => {
       sql`insert into messages (conversation_id, sender, body)
           values ('44444444-4444-4444-8444-444444444444', 'student', 'Hola RLS')`,
     );
+    // Y una en cada tabla de la facturación electrónica: el ticket de ARCA es un secreto.
+    await db.execute(
+      sql`insert into electronic_vouchers (sale_id, kind, voucher_type, environment, point_of_sale, issued_on,
+                                           amount_ars_minor, service_from, service_to, payment_due)
+          select id, 'invoice', 11, 'homologacion', 5, '2026-11-13', 6000000, '2026-11-13', '2026-11-13', '2026-11-13'
+          from sales limit 1`,
+    );
+    await db.execute(
+      sql`insert into arca_tickets (key, token, sign, expires_at)
+          values ('wsfe:homologacion:rls', 'token-rls', 'firma-rls', now() + interval '12 hours')`,
+    );
+    await db.execute(sql`insert into invoicing_turn (id, holder, expires_at) values ('emision', null, null)`);
   });
 
   async function asApiRole<T>(run: () => Promise<T>): Promise<T> {
@@ -283,6 +304,14 @@ describe("row level security at work", () => {
 
   test("the owner sees the rows of the message tables that the Data API role will not", async () => {
     for (const name of CHAT_TABLES) {
+      const result = await db.execute(sql`select count(*)::int as total from ${sql.identifier(name)}`);
+
+      expect(Number(rowsOf(result)[0].total), name).toBeGreaterThanOrEqual(1);
+    }
+  });
+
+  test("the owner sees the rows of the invoicing tables that the Data API role will not", async () => {
+    for (const name of INVOICING_TABLES) {
       const result = await db.execute(sql`select count(*)::int as total from ${sql.identifier(name)}`);
 
       expect(Number(rowsOf(result)[0].total), name).toBeGreaterThanOrEqual(1);
