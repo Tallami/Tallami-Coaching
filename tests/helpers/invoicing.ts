@@ -82,15 +82,6 @@ export async function insertCollectedSale(
   });
 }
 
-/** Una promesa que el test resuelve cuando quiere. */
-export function deferred<T = void>(): { promise: Promise<T>; resolve: (value: T) => void } {
-  let resolve: (value: T) => void = () => {};
-  const promise = new Promise<T>((done) => {
-    resolve = done;
-  });
-  return { promise, resolve };
-}
-
 function voucherKey(kind: VoucherKind, number: number): string {
   return `${kind}:${number}`;
 }

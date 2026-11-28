@@ -25,15 +25,15 @@ function errorName(error: unknown): string {
   return error instanceof Error ? error.name : typeof error;
 }
 
-/** El `storage` de arca-sdk sobre `arca_tickets`. `clock` da la hora (la de verdad, salvo en los tests). */
-export function arcaTicketStorage(db: Db, clock: () => Date = () => new Date()): TokenStorage {
+/** El `storage` de arca-sdk sobre `arca_tickets`. Un ticket vencido no se devuelve. */
+export function arcaTicketStorage(db: Db): TokenStorage {
   return {
     async get(cuit: string, environment: string): Promise<LoginTicket | null> {
       try {
         const [row] = await db
           .select({ token: arcaTickets.token, sign: arcaTickets.sign, expiresAt: arcaTickets.expiresAt })
           .from(arcaTickets)
-          .where(and(eq(arcaTickets.key, ticketKey(environment, cuit)), gt(arcaTickets.expiresAt, clock())));
+          .where(and(eq(arcaTickets.key, ticketKey(environment, cuit)), gt(arcaTickets.expiresAt, new Date())));
         if (!row) return null;
         return {
           token: row.token,
