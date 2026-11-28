@@ -104,6 +104,13 @@ describe("FakeIssuer", () => {
     ]);
   });
 
+  test("a search answer for another number than the one asked is ARCA unavailable, not that voucher", async () => {
+    const other = { number: 47, date: "2026-11-13", amountArsMinor: 6_750_000, cae: "75157992335329", caeDueOn: "2026-11-23" };
+    stubFetch(() => json(200, other));
+
+    await expect(new FakeIssuer(BASE).find("invoice", 46)).rejects.toBeInstanceOf(IssuerUnavailableError);
+  });
+
   test("a network failure, a 5xx, another status or an answer without the agreed shape is ARCA unavailable", async () => {
     const answers: Array<() => Response | Promise<Response>> = [
       () => Promise.reject(new TypeError("fetch failed")),

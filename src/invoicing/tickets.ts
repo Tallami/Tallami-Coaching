@@ -11,14 +11,11 @@ import type { LoginTicket, TokenStorage } from "arca-sdk";
 import { and, eq, gt } from "drizzle-orm";
 import type { Db } from "@/db/client";
 import { arcaTickets } from "@/db/schema";
-import { ACCESS_TICKET_MS } from "./policy";
-
-/** El servicio de ARCA del ticket: el de facturación electrónica. */
-const SERVICE = "wsfe";
+import { ACCESS_TICKET_MS, ARCA_SERVICE } from "./policy";
 
 /** La fila de un ticket: por servicio, ambiente y CUIT, como los da ARCA. */
 function ticketKey(environment: string, cuit: string): string {
-  return `${SERVICE}:${environment}:${cuit}`;
+  return `${ARCA_SERVICE}:${environment}:${cuit}`;
 }
 
 function errorName(error: unknown): string {

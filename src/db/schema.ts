@@ -693,8 +693,9 @@ export const messages = pgTable(
  * Una Factura C o una Nota de Crédito C de una venta. Nace `pending` y pasa a `authorized` cuando ARCA
  * le da el CAE. Mientras está pendiente, `number` es el número esperado y `attemptStartedAt` la hora del
  * último pedido a ARCA: si el proceso se corta después de que ARCA autorizó, el próximo intento busca ese
- * número y lo adopta en vez de pedir otro. Una venta tiene una sola factura (índice único parcial) y un
- * número autorizado no se repite. Son registros fiscales: no se borran (ni con su venta).
+ * número y lo adopta en vez de pedir otro. Cada ambiente (homologación, producción, local) tiene lo suyo: en
+ * cada uno, una venta tiene una sola factura y como mucho una nota de crédito pendiente (índices únicos
+ * parciales), y un número autorizado no se repite. Son registros fiscales: no se borran (ni con su venta).
  */
 export const electronicVouchers = pgTable(
   "electronic_vouchers",
@@ -761,8 +762,14 @@ export const electronicVouchers = pgTable(
       "electronic_vouchers_credit_note_needs_invoice",
       sql`(${t.kind} = 'credit_note') = (${t.associatedVoucherId} is not null)`,
     ),
-    // Una venta, una factura: ni un aviso repetido, ni un reintento, ni dos procesos a la vez hacen otra.
-    uniqueIndex("electronic_vouchers_sale_invoice_unique").on(t.saleId).where(sql`${t.kind} = 'invoice'`),
+    // Una venta, una factura (en cada ambiente): ni un aviso repetido, ni un reintento, ni dos procesos a la
+    // vez hacen otra. Y una sola nota de crédito pendiente: un doble clic no arma dos.
+    uniqueIndex("electronic_vouchers_sale_invoice_unique")
+      .on(t.saleId, t.environment)
+      .where(sql`${t.kind} = 'invoice'`),
+    uniqueIndex("electronic_vouchers_sale_pending_credit_note_unique")
+      .on(t.saleId, t.environment)
+      .where(sql`${t.kind} = 'credit_note' and ${t.status} = 'pending'`),
     uniqueIndex("electronic_vouchers_authorized_number_unique")
       .on(t.environment, t.pointOfSale, t.voucherType, t.number)
       .where(sql`${t.status} = 'authorized'`),

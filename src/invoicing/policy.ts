@@ -37,8 +37,20 @@ export const FINAL_CONSUMER_VAT_CONDITION = 5;
  */
 export const SERVICE_DATE_MARGIN_DAYS = 10;
 
+/** El servicio de ARCA de la facturación electrónica: el que pide el ticket y se autoriza para el certificado. */
+export const ARCA_SERVICE = "wsfe";
+
 /** Lo que dura un ticket de acceso de ARCA (WSAA). */
 export const ACCESS_TICKET_MS = 12 * HOUR_MS;
 
 /** El turno de emisión vence a los 2 minutos si quien lo tomó no lo suelta (un proceso que se cortó). */
 export const ISSUANCE_TURN_MS = 2 * MINUTE_MS;
+
+/**
+ * Un pedido sin respuesta puede aparecer en ARCA un rato después (ARCA lo procesa aunque quien lo pidió ya no
+ * espere): durante los 10 minutos siguientes, que ARCA no lo muestre no prueba que no exista.
+ */
+export const ATTEMPT_GRACE_MS = 10 * MINUTE_MS;
+
+/** Errores de la infraestructura de ARCA (500 aplicación, 501 base de datos, 502 transacción activa): pasan solos. */
+export const ARCA_INFRASTRUCTURE_ERROR_CODES: readonly string[] = ["500", "501", "502"];

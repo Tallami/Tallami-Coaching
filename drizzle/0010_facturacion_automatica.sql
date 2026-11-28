@@ -56,7 +56,8 @@ ALTER TABLE "orders" ALTER COLUMN "adult_confirmed_at" DROP NOT NULL;--> stateme
 ALTER TABLE "sales" ADD COLUMN "unused_reminder_sent_at" timestamp with time zone;--> statement-breakpoint
 ALTER TABLE "electronic_vouchers" ADD CONSTRAINT "electronic_vouchers_sale_id_sales_id_fk" FOREIGN KEY ("sale_id") REFERENCES "public"."sales"("id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "electronic_vouchers" ADD CONSTRAINT "electronic_vouchers_associated_voucher_id_electronic_vouchers_id_fk" FOREIGN KEY ("associated_voucher_id") REFERENCES "public"."electronic_vouchers"("id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
-CREATE UNIQUE INDEX "electronic_vouchers_sale_invoice_unique" ON "electronic_vouchers" USING btree ("sale_id") WHERE "electronic_vouchers"."kind" = 'invoice';--> statement-breakpoint
+CREATE UNIQUE INDEX "electronic_vouchers_sale_invoice_unique" ON "electronic_vouchers" USING btree ("sale_id","environment") WHERE "electronic_vouchers"."kind" = 'invoice';--> statement-breakpoint
+CREATE UNIQUE INDEX "electronic_vouchers_sale_pending_credit_note_unique" ON "electronic_vouchers" USING btree ("sale_id","environment") WHERE "electronic_vouchers"."kind" = 'credit_note' and "electronic_vouchers"."status" = 'pending';--> statement-breakpoint
 CREATE UNIQUE INDEX "electronic_vouchers_authorized_number_unique" ON "electronic_vouchers" USING btree ("environment","point_of_sale","voucher_type","number") WHERE "electronic_vouchers"."status" = 'authorized';--> statement-breakpoint
 CREATE INDEX "electronic_vouchers_status_idx" ON "electronic_vouchers" USING btree ("status");--> statement-breakpoint
 CREATE INDEX "electronic_vouchers_sale_id_idx" ON "electronic_vouchers" USING btree ("sale_id");--> statement-breakpoint

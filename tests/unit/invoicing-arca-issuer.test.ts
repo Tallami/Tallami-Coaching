@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { Db } from "@/db/client";
 import { arcaTickets } from "@/db/schema";
 import { ArcaIssuer } from "@/invoicing/arca-issuer";
-import { IssuerRejectedError, IssuerUnavailableError, type VoucherRequest } from "@/invoicing/issuer";
+import { IssuerRejectedError, IssuerUnavailableError, cleanErrorText, type VoucherRequest } from "@/invoicing/issuer";
 import { ACCESS_TICKET_MS } from "@/invoicing/policy";
 import { arcaTicketStorage } from "@/invoicing/tickets";
 import { invoiceSale } from "@/invoicing/vouchers";
@@ -278,6 +278,31 @@ describe("ArcaIssuer: what it asks ARCA for", () => {
     await expect(issuer.find("invoice", 46)).rejects.toBeInstanceOf(IssuerUnavailableError);
     await expect(issuer.find("invoice", 46)).rejects.toBeInstanceOf(IssuerUnavailableError);
   });
+
+  test("an unclear search answer (not authorized, another number, no number) is ARCA unavailable, not \"not found\"", async () => {
+    const answer = {
+      invoiceType: 11,
+      pointOfSale: 5,
+      invoiceNumber: 46,
+      date: "20261113",
+      concept: 2,
+      docType: 99,
+      docNumber: 0,
+      total: 67500,
+      net: 67500,
+      vat: 0,
+      cae: "75157992335329",
+      caeExpiry: "20261123",
+      result: "A",
+    };
+    const issuer = new ArcaIssuer(CONFIG, db);
+
+    for (const unclear of [{ result: "R" }, { result: undefined }, { invoiceNumber: 47 }, { invoiceNumber: Number.NaN }]) {
+      sdk.getInvoice.mockResolvedValueOnce({ ...answer, ...unclear });
+
+      await expect(issuer.find("invoice", 46), JSON.stringify(unclear)).rejects.toBeInstanceOf(IssuerUnavailableError);
+    }
+  });
 });
 
 describe("ArcaIssuer: errors", () => {
@@ -312,6 +337,49 @@ describe("ArcaIssuer: errors", () => {
     expect(checked).toBeInstanceOf(IssuerRejectedError);
   });
 
+  test("ARCA's own infrastructure errors (500, 501, 502) are ARCA unavailable, not a rejection", async () => {
+    const issuer = new ArcaIssuer(CONFIG, db);
+
+    for (const [code, message] of [
+      [500, "Error interno de aplicación"],
+      [501, "Error interno de base de datos"],
+      [502, "Error interno - Transacción activa"],
+    ] as const) {
+      sdk.issueInvoiceC.mockRejectedValueOnce(arcaErrors(code, message));
+
+      const error = await issuer.authorize(INVOICE_REQUEST).catch((caught: unknown) => caught);
+
+      expect(error, String(code)).toBeInstanceOf(IssuerUnavailableError);
+      expect((error as Error).message, String(code)).toContain(String(code));
+    }
+  });
+
+  test("an authorization answer that cannot be read is ARCA unavailable: it may have been authorized", async () => {
+    const issuer = new ArcaIssuer(CONFIG, db);
+
+    for (const unreadable of [{ cae: "" }, { cae: "sin-cae" }, { caeExpiry: "mañana" }, { invoiceNumber: Number.NaN }]) {
+      sdk.issueInvoiceC.mockResolvedValueOnce(caeResponse(unreadable));
+
+      await expect(issuer.authorize(INVOICE_REQUEST), JSON.stringify(unreadable)).rejects.toBeInstanceOf(
+        IssuerUnavailableError,
+      );
+    }
+  });
+
+  test("a check of the library that refuses the data keeps its fixed reason", async () => {
+    sdk.issueInvoiceC.mockRejectedValueOnce(
+      new ArcaValidationError(
+        "Para importes mayores o iguales a $10.000.000 es obligatorio identificar al comprador (RG 5866/2026).",
+        { total: 10_000_000 },
+      ),
+    );
+
+    const error = await new ArcaIssuer(CONFIG, db).authorize(INVOICE_REQUEST).catch((caught: unknown) => caught);
+
+    expect(error).toBeInstanceOf(IssuerRejectedError);
+    expect((error as Error).message).toContain("$10.000.000 es obligatorio identificar al comprador");
+  });
+
   test("no access, no network or an unreadable answer is ARCA unavailable", async () => {
     for (const failure of [
       new ArcaAuthError("Error AFIP WSAA: El CEE ya posee un TA valido"),
@@ -342,9 +410,6 @@ describe("ArcaIssuer: errors", () => {
       ),
     ];
 
-    // Cada venta nueva busca primero los intentos sin respuesta de las anteriores: ARCA no los tiene.
-    sdk.getInvoice.mockRejectedValue(arcaErrors(602, "No existen datos en nuestros registros."));
-
     for (const leak of leaks) {
       // El error del emisor ya sale limpio, sin contar con que el dominio lo vuelva a limpiar.
       sdk.issueInvoiceC.mockRejectedValueOnce(leak);
@@ -352,10 +417,12 @@ describe("ArcaIssuer: errors", () => {
       expect(thrown, leak.name).toBeInstanceOf(Error);
       expectNoSecrets(JSON.stringify({ message: (thrown as Error).message, codes: (thrown as { codes?: unknown }).codes }));
 
+      // Una base nueva por caso: sin intentos sin respuesta de los anteriores que frenen el pedido.
+      const fresh = await createTestDb();
       sdk.issueInvoiceC.mockRejectedValueOnce(leak);
-      const saleId = await insertCollectedSale(db);
+      const saleId = await insertCollectedSale(fresh);
 
-      const row = await invoiceSale(db, new ArcaIssuer(CONFIG, db), CONFIG, saleId, NOW);
+      const row = await invoiceSale(fresh, new ArcaIssuer(CONFIG, fresh), CONFIG, saleId, NOW);
 
       expect(row?.status, leak.name).toBe("pending");
       expect(row?.lastError, leak.name).toBeTruthy();
@@ -420,6 +487,18 @@ describe("ArcaIssuer: the access ticket", () => {
 
     expect(logged).toHaveBeenCalledTimes(2);
     expectNoSecrets(JSON.stringify(logged.mock.calls));
+  });
+});
+
+describe("cleanErrorText", () => {
+  test("skips what is not a text instead of failing, and still hides the secrets that are", () => {
+    const secretsWithGaps = [undefined, null, 42, TEST_KEY_PEM] as unknown as string[];
+
+    const clean = cleanErrorText(`falló con ${TEST_KEY_PEM}`, secretsWithGaps);
+
+    expect(clean).toContain("falló con");
+    expectNoSecrets(clean);
+    expect(cleanErrorText(undefined as unknown as string)).toBe("");
   });
 });
 

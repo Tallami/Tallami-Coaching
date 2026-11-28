@@ -7,16 +7,18 @@
 //   concepto Servicios con sus fechas (AAAAMMDD), receptor Consumidor Final sin documento (tipo 99, número
 //   "0") con condición de IVA 5, importe en pesos. La librería no deja pasar el número: le pide a ARCA el
 //   último autorizado + 1 justo antes de emitir. Como las emisiones van de a una (el turno de
-//   `vouchers.ts`) y nadie más emite en este punto de venta, es el número esperado; si ARCA autorizara
+//   `issuance.ts`) y nadie más emite en este punto de venta, es el número esperado; si ARCA autorizara
 //   otro, se devuelve el que autorizó, que es el comprobante que existe.
 // - `getNextInvoiceNumber` (FECompUltimoAutorizado + 1) para `lastNumber`. Es el método con el que la
 //   librería numera por dentro: en sus tipos figura como `private`, pero en JavaScript es un método común.
 //   Un test sobre la librería de verdad falla si una versión nueva lo saca.
-// - `getInvoice` (FECompConsultar) para `find`: el error 602 de ARCA es "no existe".
+// - `getInvoice` (FECompConsultar) para `find`: el error 602 de ARCA es "no existe". Una respuesta que no es
+//   un comprobante autorizado con el número pedido no es "no existe": es ARCA sin una respuesta clara.
 //
 // Los errores de la librería pueden traer el certificado, la clave, el token o la firma, en el mensaje o
-// en `details`. De ellos se usa solo el nombre de la clase y, si ARCA contestó, sus códigos y sus mensajes,
-// limpios (`cleanErrorText`). Nada más llega a un log ni a la base.
+// en `details`. De ellos se usa el nombre de la clase y, si ARCA contestó, sus códigos y sus mensajes; de
+// una validación de la propia librería, su motivo (un texto fijo). Todo pasa limpio (`cleanErrorText`).
+// Los errores de la infraestructura de ARCA (500, 501, 502) son "ARCA no respondió", no un rechazo.
 
 import {
   WsaaService,
@@ -29,17 +31,11 @@ import {
 } from "arca-sdk";
 import type { Db } from "@/db/client";
 import type { InvoicingConfig } from "./config";
+import { IssuerRejectedError, IssuerUnavailableError, cleanErrorText } from "./errors";
+import type { AuthorizedVoucher, FoundVoucher, VoucherIssuer, VoucherKind, VoucherRequest } from "./issuer";
 import {
-  IssuerRejectedError,
-  IssuerUnavailableError,
-  cleanErrorText,
-  type AuthorizedVoucher,
-  type FoundVoucher,
-  type VoucherIssuer,
-  type VoucherKind,
-  type VoucherRequest,
-} from "./issuer";
-import {
+  ARCA_INFRASTRUCTURE_ERROR_CODES,
+  ARCA_SERVICE,
   FINAL_CONSUMER_DOC_NUMBER,
   FINAL_CONSUMER_DOC_TYPE,
   FINAL_CONSUMER_VAT_CONDITION,
@@ -48,8 +44,6 @@ import {
 } from "./policy";
 import { arcaTicketStorage } from "./tickets";
 
-/** El servicio de ARCA que se autoriza para el certificado: facturación electrónica. */
-const WSFE_SERVICE = "wsfe";
 /** Lo que contesta ARCA a la consulta de un comprobante que no tiene: "no existen datos". */
 const NOT_FOUND_CODE = "602";
 const CENTS_PER_PESO = 100;
@@ -199,7 +193,7 @@ export class ArcaIssuer implements VoucherIssuer {
   async find(kind: VoucherKind, number: number): Promise<FoundVoucher | null> {
     try {
       const wsfe = await this.service();
-      return foundFrom(await wsfe.getInvoice(VOUCHER_TYPE_CODES[kind], number));
+      return foundFrom(await wsfe.getInvoice(VOUCHER_TYPE_CODES[kind], number), number);
     } catch (error) {
       if (isNotFound(error)) return null;
       const translated = this.translate(error);
@@ -218,7 +212,7 @@ export class ArcaIssuer implements VoucherIssuer {
       cuit,
       cert: this.config.certPem,
       key: this.config.keyPem,
-      service: WSFE_SERVICE,
+      service: ARCA_SERVICE,
       storage: arcaTicketStorage(this.db),
     });
     this.ticket = await this.wsaa.login();
@@ -259,13 +253,22 @@ export class ArcaIssuer implements VoucherIssuer {
       }
       case "ArcaError": {
         const reasons = answerErrors(failure);
-        if (reasons.length > 0) {
-          return new IssuerRejectedError(codesOf(reasons), this.describe(reasons, "ARCA no dijo el motivo."));
+        if (reasons.length === 0) {
+          return new IssuerUnavailableError(`ARCA contestó algo que no se pudo leer (${name}).`);
         }
-        return new IssuerUnavailableError(`ARCA contestó algo que no se pudo leer (${name}).`);
+        const codes = codesOf(reasons);
+        const detail = this.describe(reasons, "ARCA no dijo el motivo.");
+        // Un error de su infraestructura no dice nada del comprobante: se reintenta, buscándolo antes.
+        if (codes.some((code) => ARCA_INFRASTRUCTURE_ERROR_CODES.includes(code))) {
+          return new IssuerUnavailableError(`ARCA tuvo un problema propio (${codes.join(", ")}): ${detail}`);
+        }
+        return new IssuerRejectedError(codes, detail);
       }
-      case "ArcaValidationError":
-        return new IssuerRejectedError([], "arca-sdk no aceptó los datos y no los envió (ArcaValidationError).");
+      case "ArcaValidationError": {
+        // El motivo es un texto fijo de la librería (sus validaciones antes de salir a la red), limpio igual.
+        const reason = cleanErrorText((error as Error).message, this.secrets());
+        return new IssuerRejectedError([], `arca-sdk no aceptó los datos y no los envió: ${reason}`);
+      }
       case "ArcaAuthError":
         return new IssuerUnavailableError(
           "ARCA no dio el acceso (ArcaAuthError): revisá el certificado, la clave y la autorización de wsfe.",
@@ -293,14 +296,22 @@ function authorizedFrom(response: CAEResponse): AuthorizedVoucher {
   return { number, cae, caeDueOn };
 }
 
-function foundFrom(details: InvoiceDetails): FoundVoucher | null {
-  if (details.result !== "A") return null;
+/**
+ * El comprobante que contestó ARCA a la búsqueda del número `asked`. Si no es uno autorizado con ese número,
+ * la respuesta no es clara: no se toma como "no existe", que dejaría pedirlo de nuevo.
+ */
+function foundFrom(details: InvoiceDetails, asked: number): FoundVoucher {
   const date = fromArcaDay(details.date);
   const caeDueOn = fromArcaDay(details.caeExpiry);
   const amountArsMinor = Math.round(Number(details.total) * CENTS_PER_PESO);
   const cae = String(details.cae);
-  if (date === null || caeDueOn === null || !Number.isSafeInteger(amountArsMinor) || !CAE.test(cae)) {
-    throw new IssuerUnavailableError("ARCA devolvió el comprobante, pero no se pudo leer.");
-  }
-  return { number: Number(details.invoiceNumber), date, amountArsMinor, cae, caeDueOn };
+  const isReadable =
+    details.result === "A" &&
+    Number(details.invoiceNumber) === asked &&
+    date !== null &&
+    caeDueOn !== null &&
+    Number.isSafeInteger(amountArsMinor) &&
+    CAE.test(cae);
+  if (!isReadable) throw new IssuerUnavailableError("ARCA contestó la búsqueda sin una respuesta clara.");
+  return { number: asked, date, amountArsMinor, cae, caeDueOn };
 }

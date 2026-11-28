@@ -18,7 +18,7 @@
 //        422 { "codes": ["10016"], "message": "…" }                               rechazado
 //
 //   GET  {base}/vouchers/{kind}/{number}
-//        200 { "number", "date", "amountArsMinor", "cae", "caeDueOn" }   autorizado
+//        200 { "number", "date", "amountArsMinor", "cae", "caeDueOn" }   autorizado (`number` es el pedido)
 //        404                                                              no existe
 //
 // Cualquier otra respuesta, un JSON sin esa forma, la red caída o más de 10 segundos sin respuesta es
@@ -26,15 +26,8 @@
 
 import { z } from "zod";
 import { isLoopbackUrl } from "./config";
-import {
-  IssuerRejectedError,
-  IssuerUnavailableError,
-  type AuthorizedVoucher,
-  type FoundVoucher,
-  type VoucherIssuer,
-  type VoucherKind,
-  type VoucherRequest,
-} from "./issuer";
+import { IssuerRejectedError, IssuerUnavailableError } from "./errors";
+import type { AuthorizedVoucher, FoundVoucher, VoucherIssuer, VoucherKind, VoucherRequest } from "./issuer";
 
 /** Lo máximo que se espera al servidor falso en cada pedido. */
 const REQUEST_TIMEOUT_MS = 10_000;
@@ -82,7 +75,10 @@ export class FakeIssuer implements VoucherIssuer {
   async find(kind: VoucherKind, number: number): Promise<FoundVoucher | null> {
     const response = await this.send(`/vouchers/${encodeURIComponent(kind)}/${encodeURIComponent(number)}`);
     if (response.status === HTTP_NOT_FOUND) return null;
-    return this.read(response, foundSchema);
+    const found = await this.read(response, foundSchema);
+    // Otro número no es el comprobante pedido: es una respuesta que no se entiende, no "no existe".
+    if (found.number !== number) throw new IssuerUnavailableError("El servidor falso contestó otro comprobante.");
+    return found;
   }
 
   private async send(path: string, init: { method?: string; body?: string } = {}): Promise<Response> {

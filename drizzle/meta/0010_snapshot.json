@@ -1,5 +1,5 @@
 {
-  "id": "e9181306-0bad-4bcb-9858-9cdf0aa208f9",
+  "id": "e0c5139a-2e1d-4076-a3e0-2dcfcd754c01",
   "prevId": "d18d7fac-3d76-40f4-bc94-8c99fbfe7a94",
   "version": "7",
   "dialect": "postgresql",
@@ -891,10 +891,38 @@
               "isExpression": false,
               "asc": true,
               "nulls": "last"
+            },
+            {
+              "expression": "environment",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
             }
           ],
           "isUnique": true,
           "where": "\"electronic_vouchers\".\"kind\" = 'invoice'",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "electronic_vouchers_sale_pending_credit_note_unique": {
+          "name": "electronic_vouchers_sale_pending_credit_note_unique",
+          "columns": [
+            {
+              "expression": "sale_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "environment",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"electronic_vouchers\".\"kind\" = 'credit_note' and \"electronic_vouchers\".\"status\" = 'pending'",
           "concurrently": false,
           "method": "btree",
           "with": {}
