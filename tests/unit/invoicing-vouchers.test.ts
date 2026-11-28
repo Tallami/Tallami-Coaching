@@ -547,6 +547,28 @@ describe("the issuance turn", () => {
     expect(issuer.authorizeCalls).toHaveLength(1);
     expect(issuer.authorized.size).toBe(1);
   });
+
+  test("a slow answer that the next turn holder already adopted is not reported as an orphan", async () => {
+    const saleId = await insertCollectedSale(db);
+    // ARCA autoriza enseguida, pero la respuesta tarda: mientras tanto vence el turno de quien pidió.
+    const reached = deferred();
+    const gate = deferred();
+    issuer.afterAuthorize = async () => {
+      issuer.afterAuthorize = null;
+      reached.resolve();
+      await gate.promise;
+    };
+    const slow = invoiceSale(db, issuer, CONFIG, saleId, NOW);
+    await reached.promise;
+
+    // El siguiente toma el turno vencido, encuentra el 46 en ARCA y lo adopta.
+    await expect(retryPendingVouchers(db, issuer, CONFIG, at(after(NOW, ISSUANCE_TURN_MS + MINUTE_MS)))).resolves.toBe(1);
+
+    gate.resolve();
+    await expect(slow).resolves.toMatchObject({ status: "authorized", number: 46 });
+    expect(issuer.authorized.size).toBe(1);
+    expect(JSON.stringify(logged.mock.calls)).not.toContain("huérfano");
+  });
 });
 
 describe("retryPendingVouchers", () => {
@@ -582,14 +604,14 @@ describe("retryPendingVouchers", () => {
     expect(issuer.authorizeCalls).toEqual([]);
   });
 
-  test("a failure while checking another unanswered voucher is noted on it and does not block the next sale", async () => {
+  test("past the grace window, a failed search of another unanswered voucher is noted on it and does not block", async () => {
     const first = await insertCollectedSale(db);
     const second = await otherSale();
     issuer.nextAuthorizeError = new IssuerUnavailableError("ARCA no respondió.");
     await invoiceSale(db, issuer, CONFIG, first, NOW);
     issuer.nextFindError = new IssuerUnavailableError("ARCA no respondió a la búsqueda.");
 
-    const next = await invoiceSale(db, issuer, CONFIG, second, at(after(NOW, MINUTE_MS)));
+    const next = await invoiceSale(db, issuer, CONFIG, second, at(after(NOW, ATTEMPT_GRACE_MS + MINUTE_MS)));
 
     expect(next).toMatchObject({ status: "authorized", number: 46 });
     // ARCA le dio el 46 a la segunda: el intento de la primera con ese número no era suyo y se libera.
@@ -599,6 +621,72 @@ describe("retryPendingVouchers", () => {
 
     await expect(retryPendingVouchers(db, issuer, CONFIG, at(LATER))).resolves.toBe(1);
     expect(await vouchersOf(db, first)).toEqual([expect.objectContaining({ status: "authorized", number: 47 })]);
+    expect(issuer.authorized.size).toBe(2);
+  });
+
+  test("inside the grace window, a failed search of another voucher's attempt waits like a not-found: one voucher per sale", async () => {
+    const first = await insertCollectedSale(db);
+    const second = await otherSale();
+    // ARCA recibió el pedido de la primera y todavía no lo procesó.
+    issuer.commitLater = true;
+    await invoiceSale(db, issuer, CONFIG, first, NOW);
+    issuer.commitLater = false;
+    // Un minuto después ARCA no puede buscarlo. Si igual se pidiera la segunda, el pedido viejo se confirmaría
+    // justo antes de que la librería numere (la segunda quedaría con otro número que el anotado) y la
+    // respuesta de la segunda se perdería.
+    issuer.nextFindError = new IssuerUnavailableError("ARCA no respondió a la búsqueda.");
+    issuer.beforeAuthorize = async () => {
+      issuer.beforeAuthorize = null;
+      issuer.commitPending();
+    };
+    issuer.afterAuthorize = async () => {
+      issuer.afterAuthorize = null;
+      throw new IssuerUnavailableError("ARCA no respondió a tiempo.");
+    };
+
+    const waiting = await invoiceSale(db, issuer, CONFIG, second, at(after(NOW, MINUTE_MS)));
+
+    expect(waiting).toMatchObject({ status: "pending", number: null });
+    expect(issuer.authorizeCalls).toHaveLength(1);
+
+    issuer.beforeAuthorize = null;
+    issuer.afterAuthorize = null;
+    issuer.commitPending();
+    await expect(
+      retryPendingVouchers(db, issuer, CONFIG, at(after(NOW, ATTEMPT_GRACE_MS + MINUTE_MS))),
+    ).resolves.toBe(2);
+
+    expect(await vouchersOf(db, first)).toEqual([expect.objectContaining({ status: "authorized", number: 46 })]);
+    expect(await vouchersOf(db, second)).toEqual([expect.objectContaining({ status: "authorized", number: 47 })]);
+    expect(issuer.authorized.size).toBe(2);
+  });
+
+  test("inside the grace window, a failure before ARCA showed another voucher's attempt waits too", async () => {
+    const first = await insertCollectedSale(db);
+    const second = await otherSale();
+    issuer.commitLater = true;
+    const unanswered = await invoiceSale(db, issuer, CONFIG, first, NOW);
+    issuer.commitLater = false;
+    // ARCA no puede buscarlo, y encima la base no deja anotar esa falla en él.
+    issuer.nextFindError = new IssuerUnavailableError("ARCA no respondió a la búsqueda.");
+    await db.execute(sql`
+      create function no_se_anota() returns trigger language plpgsql
+      as $$ begin if old.id = ${sql.raw(`'${unanswered?.id}'`)} then raise exception 'falla de la base'; end if; return new; end $$`);
+    await db.execute(sql`
+      create trigger no_se_anota before update on electronic_vouchers
+      for each row execute function no_se_anota()`);
+
+    const waiting = await invoiceSale(db, issuer, CONFIG, second, at(after(NOW, MINUTE_MS)));
+
+    expect(waiting).toMatchObject({ status: "pending", number: null });
+    expect(issuer.authorizeCalls).toHaveLength(1);
+    expect(JSON.stringify(logged.mock.calls)).toContain(`no se pudo confirmar el comprobante ${unanswered?.id}`);
+
+    await db.execute(sql`drop trigger no_se_anota on electronic_vouchers`);
+    issuer.commitPending();
+    await expect(
+      retryPendingVouchers(db, issuer, CONFIG, at(after(NOW, ATTEMPT_GRACE_MS + MINUTE_MS))),
+    ).resolves.toBe(2);
     expect(issuer.authorized.size).toBe(2);
   });
 });

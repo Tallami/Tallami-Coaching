@@ -185,6 +185,27 @@ async function creditIfReturned(
 }
 
 /**
+ * Lo que sigue a una factura autorizada: volver a marcar la venta si perdió la marca y, si devolvió la plata,
+ * su nota de crédito. Va aparte: si falla, la factura sigue autorizada y cuenta como tal, y la próxima corrida
+ * de `retryPendingVouchers` arma la nota que faltó (`prepareMissingCreditNotes`).
+ */
+async function followUp(
+  db: Db,
+  issuer: VoucherIssuer,
+  config: InvoicingConfig,
+  invoice: Voucher,
+  now: Date,
+): Promise<Attempt | null> {
+  try {
+    await markSaleInvoiced(db, invoice);
+    return await creditIfReturned(db, issuer, config, invoice, now);
+  } catch (error) {
+    console.error(`[facturación] no se pudo seguir después de la factura ${invoice.id} (${errorName(error)}).`);
+    return null;
+  }
+}
+
+/**
  * Las facturas autorizadas de esta configuración cuya venta devolvió la plata y a las que les falta anular
  * algo: les arma la nota de crédito pendiente por lo que falta (si no hay otra pendiente).
  */
@@ -229,12 +250,11 @@ export async function invoiceSale(
     const voucher = await invoiceVoucherFor(db, config, saleId.toLowerCase(), now);
     if (!voucher) return null;
     if (voucher.status === "authorized") {
-      await markSaleInvoiced(db, voucher);
-      await creditIfReturned(db, issuer, config, voucher, now);
+      await followUp(db, issuer, config, voucher, now);
       return toVoucherRow(voucher);
     }
     const attempt = await issueWithTurn(db, issuer, config, voucher.id, now);
-    if (attempt.outcome === "authorized") await creditIfReturned(db, issuer, config, attempt.row, now);
+    if (attempt.outcome === "authorized") await followUp(db, issuer, config, attempt.row, now);
     return toVoucherRow(attempt.row);
   } catch (error) {
     console.error(`[facturación] no se pudo facturar la venta ${saleId} (${errorName(error)}).`);
@@ -299,8 +319,7 @@ export async function retryPendingVouchers(
       .limit(RETRY_BATCH);
     for (const { id } of pending) {
       const attempt = await issueWithTurn(db, issuer, config, id, now);
-      const authorizedInvoice = attempt.outcome === "authorized";
-      const note = authorizedInvoice ? await creditIfReturned(db, issuer, config, attempt.row, now) : null;
+      const note = attempt.outcome === "authorized" ? await followUp(db, issuer, config, attempt.row, now) : null;
       authorized += [attempt, note].filter((done) => done?.outcome === "authorized").length;
       const stops = [attempt, note].some((done) => done?.outcome === "busy" || done?.outcome === "unavailable");
       if (stops) break;

@@ -1,4 +1,4 @@
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { Db } from "@/db/client";
 import { electronicVouchers, sales } from "@/db/schema";
@@ -41,6 +41,20 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.useRealTimers();
 });
+
+/** Desde acá la base no deja crear notas de crédito: una falla que no es del emisor. */
+async function failCreditNoteInserts(): Promise<void> {
+  await db.execute(sql`
+    create function sin_notas() returns trigger language plpgsql
+    as $$ begin if new.kind = 'credit_note' then raise exception 'falla de la base'; end if; return new; end $$`);
+  await db.execute(sql`
+    create trigger sin_notas before insert on electronic_vouchers
+    for each row execute function sin_notas()`);
+}
+
+async function allowCreditNoteInserts(): Promise<void> {
+  await db.execute(sql`drop trigger sin_notas on electronic_vouchers`);
+}
 
 /** Una venta cobrada el 13/11 con su factura autorizada (la 46). */
 async function invoicedSale(): Promise<string> {
@@ -203,6 +217,37 @@ describe("the credit note of a sale that gave the money back", () => {
     expect(await creditNotesOf(db, saleId)).toEqual([
       expect.objectContaining({ status: "authorized", amountArsMinor: 6_750_000 }),
     ]);
+  });
+
+  test("a credit note that fails right after the invoice does not hide the invoice; the next retry issues the note", async () => {
+    const saleId = await insertCollectedSale(db, { status: "refunded" });
+    await failCreditNoteInserts();
+
+    const invoice = await invoiceSale(db, issuer, CONFIG, saleId, NOW);
+
+    expect(invoice).toMatchObject({ kind: "invoice", status: "authorized", number: 46 });
+    expect(await creditNotesOf(db, saleId)).toEqual([]);
+
+    await allowCreditNoteInserts();
+    await expect(retryPendingVouchers(db, issuer, CONFIG, at(LATER))).resolves.toBe(1);
+    expect(await creditNotesOf(db, saleId)).toEqual([
+      expect.objectContaining({ status: "authorized", amountArsMinor: 6_750_000 }),
+    ]);
+  });
+
+  test("in a retry, a credit note that fails right after its invoice still counts the invoice, and the run goes on", async () => {
+    const refunded = await insertCollectedSale(db, { status: "refunded" });
+    const paid = await insertCollectedSale(db, { amountMinor: 3_000_000, amountArsMinor: 3_000_000 });
+    issuer.unavailable = true;
+    await invoiceSale(db, issuer, CONFIG, refunded, NOW);
+    await invoiceSale(db, issuer, CONFIG, paid, NOW);
+    issuer.unavailable = false;
+    await failCreditNoteInserts();
+
+    await expect(retryPendingVouchers(db, issuer, CONFIG, at(LATER))).resolves.toBe(2);
+
+    expect(await vouchersOf(db, refunded)).toEqual([expect.objectContaining({ kind: "invoice", status: "authorized" })]);
+    expect(await vouchersOf(db, paid)).toEqual([expect.objectContaining({ kind: "invoice", status: "authorized" })]);
   });
 
   test("a sale passed to refunded after its invoice gets its credit note from the next retry, only once", async () => {

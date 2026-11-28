@@ -52,10 +52,15 @@ export interface Attempt {
 /** Un comprobante con un intento sin respuesta: el número anotado y la hora del pedido. */
 type Unanswered = Voucher & { number: number; attemptStartedAt: Date };
 
-/** Cómo quedó un intento sin respuesta después de buscarlo en ARCA. */
+/**
+ * Cómo quedó un intento sin respuesta después de buscarlo en ARCA: ARCA lo mostró (`settled`: adoptado o con el
+ * aviso de que no coincide; `unsaved`: lo mostró pero no se pudo anotar), no pudo buscarlo (`unknown`), todavía
+ * no lo muestra y es reciente (`waiting`), o no lo tiene y ya pasó la espera (`freed`: el intento se liberó).
+ */
 type Settlement =
   | { kind: "settled"; attempt: Attempt }
-  | { kind: "search-failed"; attempt: Attempt }
+  | { kind: "unsaved"; error: unknown }
+  | { kind: "unknown"; attempt: Attempt }
   | { kind: "waiting"; attempt: Attempt }
   | { kind: "freed" };
 
@@ -281,12 +286,17 @@ async function saveAuthorized(db: Db, row: Voucher, authorized: AuthorizedVouche
     return voucher;
   });
   if (!saved) {
-    const type = VOUCHER_TYPE_CODES[row.kind];
-    console.error(
-      `[facturación] comprobante huérfano en ARCA: el ${number} (tipo ${type}, punto de venta ${row.pointOfSale}) ` +
-        `se autorizó para ${row.id}, que ya no estaba pendiente.`,
-    );
-    return { row: await current(db, row.id), outcome: "authorized" };
+    // Otro ya lo dejó autorizado. Con el mismo número es este mismo comprobante (el siguiente en tener el
+    // turno lo adoptó mientras esta respuesta tardaba); con otro, ARCA tiene uno de más.
+    const stored = await current(db, row.id);
+    if (stored.number !== number) {
+      const type = VOUCHER_TYPE_CODES[row.kind];
+      console.error(
+        `[facturación] comprobante huérfano en ARCA: el ${number} (tipo ${type}, punto de venta ` +
+          `${row.pointOfSale}) se autorizó para ${row.id}, que ya estaba autorizado con el ${stored.number}.`,
+      );
+    }
+    return { row: stored, outcome: "authorized" };
   }
   await db
     .update(electronicVouchers)
@@ -333,10 +343,16 @@ async function planFor(db: Db, row: Voucher, today: string, latest: string | nul
   };
 }
 
+/** ¿El pedido de este intento todavía puede aparecer en ARCA? Lo es durante los 10 minutos siguientes. */
+function isYoung(row: Unanswered): boolean {
+  return clock().getTime() - row.attemptStartedAt.getTime() < ATTEMPT_GRACE_MS;
+}
+
 /**
  * Resuelve un intento sin respuesta buscándolo en ARCA: si lo tiene y coincide, se adopta; si lo tiene con
  * otro importe o fecha, queda pendiente con el aviso y el intento anotado, así nadie lo vuelve a pedir. Si no
- * lo tiene y el intento es de hace menos de 10 minutos, espera; si es más viejo, se libera.
+ * lo tiene y el intento es reciente, espera; si es más viejo, se libera. Una falla al anotar lo que ARCA
+ * mostró vuelve como `unsaved`; cualquier otra falla sale como error (antes de saber si ARCA lo tiene).
  */
 async function settleAttempt(
   db: Db,
@@ -348,10 +364,10 @@ async function settleAttempt(
   try {
     found = await issuer.find(row.kind, row.number);
   } catch (error) {
-    return { kind: "search-failed", attempt: await saveFailure(db, config, row, error, false) };
+    return { kind: "unknown", attempt: await saveFailure(db, config, row, error, false) };
   }
   if (found === null) {
-    if (clock().getTime() - row.attemptStartedAt.getTime() < ATTEMPT_GRACE_MS) {
+    if (isYoung(row)) {
       const waiting = `ARCA todavía no muestra el ${row.number}: se vuelve a buscar antes de pedir otro.`;
       return { kind: "waiting", attempt: await saveProblem(db, row, waiting, "unavailable") };
     }
@@ -367,13 +383,22 @@ async function settleAttempt(
       );
     return { kind: "freed" };
   }
+  try {
+    return { kind: "settled", attempt: await recordFound(db, row, found) };
+  } catch (error) {
+    return { kind: "unsaved", error };
+  }
+}
+
+/** Lo que ARCA mostró para el intento: se adopta si coincide; si no, queda el aviso y nadie lo vuelve a pedir. */
+async function recordFound(db: Db, row: Unanswered, found: FoundVoucher): Promise<Attempt> {
   if (found.number !== row.number || found.amountArsMinor !== row.amountArsMinor || found.date !== row.issuedOn) {
     const problem = `ARCA ya tiene el ${row.number} con otro importe o fecha: revisalo allá. No se pidió otro.`;
-    if (row.lastError === problem) return { kind: "settled", attempt: { row, outcome: "pending" } };
+    if (row.lastError === problem) return { row, outcome: "pending" };
     console.error(`[facturación] el comprobante ${row.id} no coincide con el ${row.number} de ARCA: no se adopta.`);
-    return { kind: "settled", attempt: await saveProblem(db, row, problem, "pending") };
+    return saveProblem(db, row, problem, "pending");
   }
-  return { kind: "settled", attempt: await saveAuthorized(db, row, found) };
+  return saveAuthorized(db, row, found);
 }
 
 /** Una falla que no vino del emisor al confirmar otro comprobante: queda en el log y, si se puede, en él. */
@@ -394,9 +419,13 @@ function unanswered(row: Voucher): Unanswered | null {
 
 /**
  * Resuelve los otros intentos sin respuesta del mismo tipo antes de pedir un número nuevo: si ARCA no autorizó
- * alguno, su número queda libre y este se lo lleva; si lo autorizó, se adopta y este va con el siguiente. Si
- * uno de hace menos de 10 minutos todavía no aparece, este espera (devuelve cómo quedó). Una falla con otro
- * queda anotada en él y no frena a este: el número que ARCA le dé a este se libera de aquel.
+ * alguno, su número queda libre y este se lo lleva; si lo autorizó, se adopta y este va con el siguiente.
+ *
+ * Mientras el pedido de otro todavía puede aparecer en ARCA (un intento de menos de 10 minutos que ARCA no
+ * mostró: no lo tiene, no pudo buscarlo o algo falló antes de saberlo), este espera y no pide nada: si ARCA
+ * confirmara aquel justo antes, la librería, que numera sola, le daría a este el número siguiente al anotado.
+ * Pasada la espera, o si ARCA ya lo mostró y lo que falló fue anotarlo, la falla queda anotada en aquel y este
+ * sigue; el número que ARCA le dé a este se libera de aquel. Devuelve cómo quedó este si espera.
  */
 async function settleOthers(
   db: Db,
@@ -417,19 +446,25 @@ async function settleOthers(
       ),
     );
   for (const other of others.flatMap((candidate) => unanswered(candidate) ?? [])) {
+    const young = isYoung(other);
     let settlement: Settlement;
     try {
       settlement = await settleAttempt(db, issuer, config, other);
     } catch (error) {
       await noteUnexpected(db, other, error);
+      if (young) return waitFor(db, row, other);
       continue;
     }
-    if (settlement.kind === "waiting") {
-      const waiting = `Otro comprobante espera que ARCA muestre el ${other.number}: este se pide después.`;
-      return saveProblem(db, row, waiting, "unavailable");
-    }
+    if (settlement.kind === "unsaved") await noteUnexpected(db, other, settlement.error);
+    if (settlement.kind === "waiting" || (settlement.kind === "unknown" && young)) return waitFor(db, row, other);
   }
   return null;
+}
+
+/** `row` espera a que ARCA muestre el pedido de `other`: no se pide nada por ahora. */
+function waitFor(db: Db, row: Voucher, other: Unanswered): Promise<Attempt> {
+  const waiting = `Otro comprobante espera que ARCA muestre el ${other.number}: este se pide después.`;
+  return saveProblem(db, row, waiting, "unavailable");
 }
 
 /** Pide el comprobante a ARCA: el último número + 1, anotado antes de pedirlo, con el turno confirmado. */
@@ -499,6 +534,7 @@ async function issueUnderTurn(
   const previous = unanswered(row);
   if (previous) {
     const settlement = await settleAttempt(db, issuer, config, previous);
+    if (settlement.kind === "unsaved") throw settlement.error;
     if (settlement.kind !== "freed") return settlement.attempt;
   }
   return requestAuthorization(db, issuer, config, holder, row, now);
