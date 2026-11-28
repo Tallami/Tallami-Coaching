@@ -1,6 +1,7 @@
 "use server";
 
 import { redirect } from "next/navigation";
+import { after } from "next/server";
 import { z } from "zod";
 import { requireAdmin } from "@/admin/auth/require-admin";
 import {
@@ -36,14 +37,17 @@ export async function createSaleAction(
   redirect(CREATED_PATH);
 }
 
-/** Edición de la venta `saleId` (se pasa con `.bind(null, id)`). */
+/**
+ * Edición de la venta `saleId` (se pasa con `.bind(null, id)`). Si pasa a reembolsada o cancelada, la nota de
+ * crédito de su factura electrónica sale después de responder (`after`).
+ */
 export async function updateSaleAction(
   saleId: string,
   _previous: SaleFormState,
   formData: FormData,
 ): Promise<SaleFormState> {
   await requireAdmin();
-  const outcome = await saveSale(await getDb(), formData, saleId);
+  const outcome = await saveSale(await getDb(), formData, saleId, { schedule: after });
   if (!outcome.saved) return outcome.state;
   redirect(EDITED_PATH);
 }

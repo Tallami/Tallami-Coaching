@@ -2,14 +2,17 @@ import { createHmac } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { Db } from "@/db/client";
 import { orders, sales } from "@/db/schema";
+import { invoicingAfterPayment } from "@/invoicing/after-payment";
 import { notifyPaymentOutcome } from "@/payments/emails";
 import type { PaymentProviderClient, ProviderPayment } from "@/payments/provider";
 import { handleMercadoPagoWebhook } from "@/payments/webhook";
 import { createTestDb } from "../helpers/db";
 import { insertTestOrder, testPayment, PAYMENT_ID } from "../helpers/orders";
 
-// El envío de verdad se prueba en `payments-emails.test.ts`: acá importa cuándo se programa.
+// El envío de verdad se prueba en `payments-emails.test.ts`, y la factura en `invoicing-after-payment.test.ts`:
+// acá importa cuándo se programan.
 vi.mock("@/payments/emails", () => ({ notifyPaymentOutcome: vi.fn(async () => undefined) }));
+vi.mock("@/invoicing/after-payment", () => ({ invoicingAfterPayment: vi.fn(async () => undefined) }));
 
 const SECRET = "clave-secreta-de-los-avisos";
 const REQUEST_ID = "pedido-de-mercado-pago-1";
@@ -30,6 +33,7 @@ beforeEach(async () => {
   vi.spyOn(console, "error").mockImplementation(() => undefined);
   vi.spyOn(console, "warn").mockImplementation(() => undefined);
   vi.mocked(notifyPaymentOutcome).mockClear();
+  vi.mocked(invoicingAfterPayment).mockClear();
 });
 
 afterEach(() => {
@@ -342,7 +346,8 @@ describe("handleMercadoPagoWebhook: failures", () => {
     const response = await handleMercadoPagoWebhook(notice(), deps);
 
     expect(response.status).toBe(200);
-    expect(schedule).toHaveBeenCalledTimes(1);
+    // Los emails y la factura (que con un pago que no coincide no hace nada).
+    expect(schedule).toHaveBeenCalledTimes(2);
     const lines = vi.mocked(console.error).mock.calls.map((call) => call.map(String).join(" "));
     expect(lines).toEqual([`[mercadopago] el pago ${PAYMENT_ID} no coincide con el pedido ${order.id}`]);
     expect(lines[0]).not.toContain("70707");
@@ -401,7 +406,8 @@ describe("handleMercadoPagoWebhook: the emails", () => {
     const response = await handleMercadoPagoWebhook(notice(), deps);
 
     expect(response.status).toBe(200);
-    expect(schedule).toHaveBeenCalledTimes(1);
+    // Los emails primero; la factura, en su propia tarea.
+    expect(schedule).toHaveBeenCalledTimes(2);
     expect(notifyPaymentOutcome).not.toHaveBeenCalled();
 
     await tasks[0]();
@@ -459,6 +465,78 @@ describe("handleMercadoPagoWebhook: the emails", () => {
 
     const [sale] = await db.select().from(sales);
     expect(sale.paidOn).toBe("2026-11-05");
+  });
+});
+
+describe("handleMercadoPagoWebhook: the invoice", () => {
+  test("is scheduled like the emails, after answering: when its task runs, the sale is already saved, and it gets the outcome and the clock", async () => {
+    const order = await insertTestOrder(db);
+    const { deps, tasks } = setup(async () => testPayment(order.id));
+    const salesWhenItRan: number[] = [];
+    vi.mocked(invoicingAfterPayment).mockImplementationOnce(async (usedDb) => {
+      salesWhenItRan.push((await usedDb.select().from(sales)).length);
+    });
+
+    const response = await handleMercadoPagoWebhook(notice(), deps);
+
+    expect(response.status).toBe(200);
+    expect(invoicingAfterPayment).not.toHaveBeenCalled();
+
+    for (const task of tasks) await task();
+
+    expect(invoicingAfterPayment).toHaveBeenCalledTimes(1);
+    const [usedDb, outcome, options] = vi.mocked(invoicingAfterPayment).mock.calls[0];
+    expect(usedDb).toBe(db);
+    expect(outcome).toMatchObject({ kind: "sale-created", orderId: order.id, status: "paid" });
+    expect(options?.now).toBe(deps.now);
+    expect(salesWhenItRan).toEqual([1]);
+  });
+
+  test("a refund notice schedules it with the refund, and a repeated notice with nothing new", async () => {
+    const order = await insertTestOrder(db);
+    let status: ProviderPayment["status"] = "approved";
+    const { deps, tasks } = setup(async () => testPayment(order.id, { status }));
+
+    await handleMercadoPagoWebhook(notice(), deps);
+    await handleMercadoPagoWebhook(notice(), deps);
+    status = "refunded";
+    await handleMercadoPagoWebhook(notice(), deps);
+    for (const task of tasks) await task();
+
+    const kinds = vi.mocked(invoicingAfterPayment).mock.calls.map(([, outcome]) =>
+      outcome.kind === "sale-updated" ? `${outcome.kind}:${outcome.change}` : outcome.kind,
+    );
+    expect(kinds).toEqual(["sale-created", "no-change", "sale-updated:refunded"]);
+  });
+
+  test("a scheduler that fails for the invoice does not undo anything: still a 200, the sale saved and its emails scheduled", async () => {
+    const order = await insertTestOrder(db);
+    const { deps, tasks } = setup(async () => testPayment(order.id));
+    let calls = 0;
+    const schedule = vi.fn((task: () => Promise<void>) => {
+      calls += 1;
+      if (calls === 2) throw new Error("`after` was called outside a request scope");
+      tasks.push(task);
+    });
+
+    const response = await handleMercadoPagoWebhook(notice(), { ...deps, schedule });
+
+    expect(response.status).toBe(200);
+    expect(await db.select().from(sales)).toHaveLength(1);
+    for (const task of tasks) await task();
+    expect(notifyPaymentOutcome).toHaveBeenCalledTimes(1);
+    const lines = vi.mocked(console.error).mock.calls.map((call) => call.map(String).join(" "));
+    expect(lines).toEqual(["[mercadopago] no se pudo programar la facturación: Error"]);
+  });
+
+  test("a notice that is not processed schedules nothing at all", async () => {
+    const { deps, schedule } = setup(async () => null);
+
+    await handleMercadoPagoWebhook(notice(), deps);
+    await handleMercadoPagoWebhook(notice({ signature: sign(PAYMENT_ID, "otra-clave") }), deps);
+
+    expect(schedule).not.toHaveBeenCalled();
+    expect(invoicingAfterPayment).not.toHaveBeenCalled();
   });
 });
 

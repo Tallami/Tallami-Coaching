@@ -1,6 +1,9 @@
-import { readFileSync } from "node:fs";
+import { timingSafeEqual } from "node:crypto";
+import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
-import { describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
+import type { Db } from "@/db/client";
+import { handleDailyRequest, type DailyResult } from "@/invoicing/daily";
 import {
   ADMIN_APP_DIR,
   EXEMPT_ADMIN_DIRS,
@@ -13,6 +16,15 @@ import {
 // cuidan para TODO lo que hay en `src/app/admin`, también lo que se agregue después:
 // leen el código fuente y exigen que cada función que expone un archivo del panel
 // empiece con `await requireAdmin();`, o sea antes de cualquier acceso a la base.
+//
+// La ruta de la tarea diaria (`/api/cron/diario`) no es del panel: la pide el cron de
+// Vercel, sin sesión. Su puerta es el secreto `CRON_SECRET`, y se prueba al final.
+
+// El `timingSafeEqual` de verdad, espiado: así se ve qué compara la ruta de la tarea diaria.
+vi.mock("node:crypto", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:crypto")>();
+  return { ...actual, timingSafeEqual: vi.fn(actual.timingSafeEqual) };
+});
 
 const IMPORT = 'import { requireAdmin } from "@/admin/auth/require-admin";\nimport { getDb } from "@/db/client";\n';
 const USE_SERVER = '"use server";\n';
@@ -456,5 +468,159 @@ describe("the files of src/app/admin", () => {
 
   test.each(listAdminEntryFiles())("%s checks the session before anything else", (file) => {
     expect(analyze(readAdminFile(file), file), file).toEqual([]);
+  });
+});
+
+describe("the route of the daily task is not of the panel: its door is the secret of the cron", () => {
+  const SECRET = "secreto-de-la-tarea-diaria-de-prueba-123";
+  const CRON_URL = "https://tallami.example/api/cron/diario";
+  const NOW = new Date("2026-12-01T09:00:00.000-03:00");
+  const FAKE_DB = { base: "de prueba" } as unknown as Db;
+  const ROUTE_FILE = path.join(process.cwd(), "src", "app", "api", "cron", "diario", "route.ts");
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.restoreAllMocks();
+  });
+
+  /** Un pedido como el del cron de Vercel: `Authorization: Bearer <CRON_SECRET>` (o lo que se pase). */
+  function cronRequest(authorization: string | null): Request {
+    return new Request(CRON_URL, { headers: authorization === null ? {} : { authorization } });
+  }
+
+  function cronDeps() {
+    const getDb = vi.fn(async () => FAKE_DB);
+    const run = vi.fn<(db: Db, now: Date) => Promise<DailyResult>>(async () => ({ retried: 2, reminders: 1 }));
+    return { getDb, run, deps: { getDb, run, now: () => NOW } };
+  }
+
+  test("lives outside src/app/admin, where requireAdmin is not its guard", () => {
+    expect(existsSync(ROUTE_FILE)).toBe(true);
+    expect(listAdminEntryFiles().filter((file) => file.includes("cron"))).toEqual([]);
+  });
+
+  test.each(["", "   "])("without CRON_SECRET configured (%j) it is a 503: nothing opens and nothing runs", async (secret) => {
+    vi.stubEnv("CRON_SECRET", secret);
+    const { getDb, run, deps } = cronDeps();
+
+    const response = await handleDailyRequest(cronRequest(`Bearer ${SECRET}`), deps);
+
+    expect(response.status).toBe(503);
+    expect(await response.json()).toEqual({ error: "not_configured" });
+    expect(getDb).not.toHaveBeenCalled();
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ["no Authorization header", null],
+    ["another secret", "Bearer otro-secreto-cualquiera"],
+    ["the secret without Bearer", SECRET],
+    ["another scheme", `Basic ${SECRET}`],
+    ["the secret with something more", `Bearer ${SECRET}x`],
+    ["half of the secret", `Bearer ${SECRET.slice(0, 12)}`],
+  ])("with %s it is a 401 that opens nothing and runs nothing", async (_name, authorization) => {
+    vi.stubEnv("CRON_SECRET", SECRET);
+    const { getDb, run, deps } = cronDeps();
+
+    const response = await handleDailyRequest(cronRequest(authorization), deps);
+
+    expect(response.status).toBe(401);
+    expect(await response.json()).toEqual({ error: "unauthorized" });
+    expect(getDb).not.toHaveBeenCalled();
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  test("with the right secret it is a 200 that runs the daily jobs once, with the database and the clock", async () => {
+    vi.stubEnv("CRON_SECRET", SECRET);
+    const { getDb, run, deps } = cronDeps();
+
+    const response = await handleDailyRequest(cronRequest(`Bearer ${SECRET}`), deps);
+
+    expect(response.status).toBe(200);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(await response.json()).toEqual({ retried: 2, reminders: 1 });
+    expect(getDb).toHaveBeenCalledTimes(1);
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(run).toHaveBeenCalledWith(FAKE_DB, NOW);
+  });
+
+  test("compares in constant time: always two SHA-256 digests of 32 bytes, whatever arrives", async () => {
+    vi.stubEnv("CRON_SECRET", SECRET);
+    const { deps } = cronDeps();
+    vi.mocked(timingSafeEqual).mockClear();
+
+    for (const authorization of [null, "Bearer x", `Bearer ${SECRET}`, `Bearer ${SECRET.repeat(20)}`]) {
+      await handleDailyRequest(cronRequest(authorization), deps);
+    }
+
+    const calls = vi.mocked(timingSafeEqual).mock.calls;
+    expect(calls).toHaveLength(4);
+    for (const [received, expected] of calls) {
+      expect(received.byteLength).toBe(32);
+      expect(expected.byteLength).toBe(32);
+    }
+  });
+
+  test("a database that does not open is a 500 that says nothing of the error, and nothing runs", async () => {
+    vi.stubEnv("CRON_SECRET", SECRET);
+    const { run, deps } = cronDeps();
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    const response = await handleDailyRequest(cronRequest(`Bearer ${SECRET}`), {
+      ...deps,
+      getDb: async () => {
+        throw new Error("postgres://usuario:clave@host/base no responde");
+      },
+    });
+
+    expect(response.status).toBe(500);
+    expect(await response.text()).not.toContain("clave");
+    expect(run).not.toHaveBeenCalled();
+    expect(logged.mock.calls.flat().map(String).join("\n")).not.toContain("clave@host");
+  });
+
+  test("no answer carries the secret", async () => {
+    const { deps } = cronDeps();
+    const bodies: string[] = [];
+    vi.stubEnv("CRON_SECRET", SECRET);
+    for (const authorization of [null, "Bearer otro", `Bearer ${SECRET}`]) {
+      bodies.push(await (await handleDailyRequest(cronRequest(authorization), deps)).text());
+    }
+    vi.stubEnv("CRON_SECRET", "");
+    bodies.push(await (await handleDailyRequest(cronRequest(`Bearer ${SECRET}`), deps)).text());
+
+    expect(bodies).toHaveLength(4);
+    for (const body of bodies) expect(body).not.toContain(SECRET);
+  });
+
+  test("GET /api/cron/diario waits for a real request and then hands it to the handler, with the database", async () => {
+    vi.resetModules();
+    const order: string[] = [];
+    const handler = vi.fn(async () => {
+      order.push("handler");
+      return new Response(null, { status: 200 });
+    });
+    vi.doMock("@/invoicing/daily", () => ({ handleDailyRequest: handler }));
+    vi.doMock("next/server", async (importOriginal) => ({
+      ...(await importOriginal<typeof import("next/server")>()),
+      connection: vi.fn(async () => {
+        order.push("connection");
+      }),
+    }));
+    try {
+      const { GET } = await import("@/app/api/cron/diario/route");
+      const { getDb } = await import("@/db/client");
+      const request = new Request(CRON_URL);
+
+      const response = await GET(request);
+
+      expect(response.status).toBe(200);
+      expect(order).toEqual(["connection", "handler"]);
+      expect(handler).toHaveBeenCalledWith(request, { getDb });
+    } finally {
+      vi.doUnmock("@/invoicing/daily");
+      vi.doUnmock("next/server");
+      vi.resetModules();
+    }
   });
 });

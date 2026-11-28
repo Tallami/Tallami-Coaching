@@ -45,6 +45,16 @@ export const REPLAY_DELIVERY_HOURS = { vodRecorded: 72, tournamentReview: 96 } a
 /** Una compra sin usar vence a los 150 días de la fecha de cobro. */
 export const PURCHASE_EXPIRY_DAYS = 150;
 
+/**
+ * El día en que rigen los términos nuevos de las compras sin usar: desde ahí una compra no vence. A los 120 días
+ * del cobro sin usar el alumno recibe un aviso, y a los 150 (el mismo plazo de `PURCHASE_EXPIRY_DAYS`) se le
+ * devuelve todo. Las compras cobradas antes siguen con lo de antes. Lo usan la tarea diaria
+ * (`src/invoicing/unused.ts`) y los textos legales.
+ */
+export const UNUSED_POLICY_FROM = "2026-11-27";
+export const UNUSED_REMINDER_DAYS = 120;
+export const UNUSED_REFUND_DAYS = PURCHASE_EXPIRY_DAYS;
+
 /** Los códigos de replay que manda el alumno: hasta 4000 caracteres. */
 export const REPLAY_CODES_MAX_LENGTH = 4000;
 

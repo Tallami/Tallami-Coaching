@@ -2,10 +2,13 @@ import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { verifyPassword } from "@/admin/auth/password";
+import { readInvoicingSetup } from "@/invoicing/config";
 import {
   ADMIN_TEST_OLD_PASSWORD_HASH,
   ADMIN_TEST_PASSWORD,
   ADMIN_TEST_PASSWORD_HASH,
+  ARCA_TEST_CUIT,
+  CRON_TEST_SECRET,
   E2E_PORTS,
   SEED_E2E_PASSKEYS_COMMAND,
   adminServerEnv,
@@ -131,6 +134,88 @@ describe("environment of the e2e servers", () => {
     expect(env.MERCADOPAGO_WEBHOOK_SECRET.trim().length).toBeGreaterThan(0);
     expect(env.RESEND_API_KEY).toBe("re_test");
     expect(env.PUBLIC_EMAIL_FROM).toContain("@");
+  });
+
+  /** Las variables de la facturación automática y de la tarea diaria. */
+  const INVOICING_VARIABLES = [
+    "ARCA_ENVIRONMENT",
+    "ARCA_FAKE_URL",
+    "ARCA_CUIT",
+    "ARCA_POINT_OF_SALE",
+    "ARCA_CERT",
+    "ARCA_KEY",
+    "ARCA_ISSUER_NAME",
+    "ARCA_ISSUER_ADDRESS",
+    "ARCA_ISSUER_GROSS_INCOME",
+    "ARCA_ISSUER_ACTIVITY_START",
+    "CRON_SECRET",
+  ];
+
+  /** El entorno de un servidor, como lo lee la configuración (el `ProcessEnv` de Next pide `NODE_ENV`, que acá no importa). */
+  function asProcessEnv(env: Record<string, string>): NodeJS.ProcessEnv {
+    return env as NodeJS.ProcessEnv;
+  }
+
+  /** Lo que podría traer el entorno de quien corre los tests: ARCA de verdad y otro secreto del cron. */
+  function stubMachineInvoicing(): void {
+    vi.stubEnv("ARCA_ENVIRONMENT", "produccion");
+    vi.stubEnv("ARCA_CUIT", "20999999993");
+    vi.stubEnv("ARCA_POINT_OF_SALE", "3");
+    vi.stubEnv("ARCA_CERT", "-----BEGIN CERTIFICATE-----\nZGUtbGEtbWFxdWluYQ==\n-----END CERTIFICATE-----");
+    vi.stubEnv("ARCA_KEY", "-----BEGIN PRIVATE KEY-----\nZGUtbGEtbWFxdWluYQ==\n-----END PRIVATE KEY-----");
+    vi.stubEnv("ARCA_ISSUER_NAME", "Alguien de verdad");
+    vi.stubEnv("CRON_SECRET", "secreto-de-la-maquina");
+  }
+
+  test("the demo and security servers have automatic invoicing and the daily task off, whatever the machine has", async () => {
+    stubMachineInvoicing();
+
+    for (const env of [await demoServerEnv(), await securityServerEnv()]) {
+      for (const name of INVOICING_VARIABLES) expect(env[name], name).toBe("");
+      expect(readInvoicingSetup(asProcessEnv(env)).on).toBe(false);
+    }
+  });
+
+  test("the main server invoices against the fake ARCA of the fake server on 3111, with a test CUIT and point of sale 5", async () => {
+    stubMachineInvoicing();
+
+    const env = await adminServerEnv();
+    const setup = readInvoicingSetup(asProcessEnv(env));
+
+    expect(env.ARCA_ENVIRONMENT).toBe("local");
+    expect(env.ARCA_FAKE_URL).toBe("http://localhost:3111/arca");
+    expect(env.ARCA_CUIT).toBe(ARCA_TEST_CUIT);
+    expect(ARCA_TEST_CUIT).toBe("20000000001");
+    expect(env.ARCA_POINT_OF_SALE).toBe("5");
+    expect(setup.on).toBe(true);
+    if (!setup.on) return;
+    expect(setup.config).toMatchObject({
+      environment: "local",
+      cuit: "20000000001",
+      pointOfSale: 5,
+      fakeUrl: "http://localhost:3111/arca",
+    });
+    expect(setup.config.issuer.name).not.toBe("Alguien de verdad");
+  });
+
+  test("no e2e server gets a certificate or a key, even when the machine has them: none talks to ARCA for real", async () => {
+    stubMachineInvoicing();
+
+    for (const env of [await adminServerEnv(), await demoServerEnv(), await securityServerEnv()]) {
+      expect(env.ARCA_CERT).toBe("");
+      expect(env.ARCA_KEY).toBe("");
+      expect(env.ARCA_ENVIRONMENT).not.toMatch(/produccion|homologacion/);
+    }
+  });
+
+  test("the main server asks for the daily task with its own test secret, as long as Vercel recommends", async () => {
+    stubMachineInvoicing();
+
+    const env = await adminServerEnv();
+
+    expect(env.CRON_SECRET).toBe(CRON_TEST_SECRET);
+    expect(CRON_TEST_SECRET.length).toBeGreaterThanOrEqual(16);
+    expect(CRON_TEST_SECRET).toMatch(/^[\w-]+$/);
   });
 
   test.each(CONFIGS)("the %s Playwright config starts its server with DATABASE_URL blank", async (_name, config) => {

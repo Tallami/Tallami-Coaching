@@ -51,11 +51,17 @@ export const E2E_PORTS = { main: 3100, demo: 3101, security: 3102, oauth: 3110, 
  */
 export const MOCK_OAUTH_SERVER_COMMAND = "node tests/helpers/mock-oauth-server.mjs";
 
-/** El servidor falso de Mercado Pago y de Resend (`mock-mercadopago-server.mjs`), como el OAuth. */
+/** El servidor falso de Mercado Pago, de Resend y de ARCA (`mock-mercadopago-server.mjs`), como el OAuth. */
 export const MOCK_MERCADOPAGO_SERVER_COMMAND = "node tests/helpers/mock-mercadopago-server.mjs";
 
 /** Con esta clave firma sus avisos el servidor falso, y con esta los verifica el servidor principal. */
 export const MERCADOPAGO_TEST_WEBHOOK_SECRET = "secreto-de-los-avisos-solo-para-los-e2e";
+
+/** Con este secreto pide el e2e de la facturación la tarea diaria, como el cron de Vercel (`CRON_SECRET`). */
+export const CRON_TEST_SECRET = "secreto-de-la-tarea-diaria-solo-para-los-e2e";
+
+/** El CUIT del emisor de prueba de la facturación de los e2e: once dígitos que no son de nadie. */
+export const ARCA_TEST_CUIT = "20000000001";
 
 /** La dirección de un servidor de los e2e: también es el origen de sus llaves de acceso. */
 export function e2eBaseUrl(port: number): string {
@@ -125,6 +131,20 @@ async function serverEnv(pgliteDir: string, port: number): Promise<Record<string
     MERCADOPAGO_API_BASE: "",
     PUBLIC_EMAIL_FROM: "",
     RESEND_BASE_URL: "",
+    // Sin facturación automática ni tarea diaria: el principal las prende con el ARCA de mentira del servidor
+    // falso (`INVOICING_E2E_ENV`). El certificado y la clave van siempre vacíos, aunque el entorno de quien corre
+    // los tests los tenga: ningún servidor de prueba habla con ARCA de verdad.
+    ARCA_ENVIRONMENT: "",
+    ARCA_FAKE_URL: "",
+    ARCA_CUIT: "",
+    ARCA_POINT_OF_SALE: "",
+    ARCA_CERT: "",
+    ARCA_KEY: "",
+    ARCA_ISSUER_NAME: "",
+    ARCA_ISSUER_ADDRESS: "",
+    ARCA_ISSUER_GROSS_INCOME: "",
+    ARCA_ISSUER_ACTIVITY_START: "",
+    CRON_SECRET: "",
     // Con esta marca, Next (`@next/env`) no lee los `.env*` de la carpeta: los servidores de prueba
     // usan solo este entorno, nunca el `.env.local` de quien corre los tests. Ese archivo puede
     // traer una `DATABASE_URL` real, y su hash de contraseña lleva `$` escapados que la expansión
@@ -163,9 +183,32 @@ const PAYMENTS_E2E_ENV = {
   ADMIN_ALERT_EMAIL: "avisos@example.test",
 } as const;
 
+/**
+ * La facturación automática en el servidor principal: el ARCA de mentira del servidor falso de Mercado Pago
+ * (`/arca`, que pide el emisor falso de `ARCA_ENVIRONMENT=local`), un CUIT de prueba, el punto de venta 5 y
+ * datos de emisor que no son de nadie. Sin certificado ni clave: con `local` no se usan. Y el secreto con el que
+ * los tests piden la tarea diaria, como el cron de Vercel.
+ */
+const INVOICING_E2E_ENV = {
+  ARCA_ENVIRONMENT: "local",
+  ARCA_FAKE_URL: `${e2eBaseUrl(E2E_PORTS.mercadopago)}/arca`,
+  ARCA_CUIT: ARCA_TEST_CUIT,
+  ARCA_POINT_OF_SALE: "5",
+  ARCA_ISSUER_NAME: "Emisor de Prueba de los e2e",
+  ARCA_ISSUER_ADDRESS: "Calle de Prueba 123, Ciudad de Prueba",
+  ARCA_ISSUER_GROSS_INCOME: "000-000000-0",
+  ARCA_ISSUER_ACTIVITY_START: "2024-01-01",
+  CRON_SECRET: CRON_TEST_SECRET,
+} as const;
+
 /** Variables de entorno con las que Playwright arranca el servidor del panel (y del portal del alumno y de la compra). */
 export async function adminServerEnv(): Promise<Record<string, string>> {
-  return { ...(await serverEnv(E2E_PGLITE_DIR, E2E_PORTS.main)), ...PORTAL_E2E_ENV, ...PAYMENTS_E2E_ENV };
+  return {
+    ...(await serverEnv(E2E_PGLITE_DIR, E2E_PORTS.main)),
+    ...PORTAL_E2E_ENV,
+    ...PAYMENTS_E2E_ENV,
+    ...INVOICING_E2E_ENV,
+  };
 }
 
 /**

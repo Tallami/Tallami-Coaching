@@ -8,6 +8,7 @@
 import { priceUsdMinor, type ServiceId } from "@/content/services";
 import type { Db } from "@/db/client";
 import type { Locale } from "@/i18n/routing";
+import { invoicingAfterPayment } from "@/invoicing/after-payment";
 import { SITE_URL } from "@/lib/site-url";
 import type { PortalAccount } from "@/portal/accounts";
 import { readProPaymentLink } from "@/pro/payment-links";
@@ -136,6 +137,15 @@ export async function startCheckout(
   }
 }
 
+/** Programa una tarea de después del pago. Si no se puede, el pago igual quedó aplicado: va al log y se sigue. */
+function scheduleQuietly(schedule: (task: () => Promise<void>) => void, task: () => Promise<void>): void {
+  try {
+    schedule(task);
+  } catch (error) {
+    console.error("[pagos] no se pudo programar lo que sigue al pago:", errorName(error));
+  }
+}
+
 /**
  * El pago de este pedido según el proveedor. `paymentIdHint` sale de la dirección, que la escribe
  * cualquiera: solo dice qué mirar primero, y un pago que dice ser de otro pedido se descarta.
@@ -156,8 +166,9 @@ async function paymentOfOrder(
  * bloquea el pedido, así que hacerlo a la vez que el aviso no hace dos ventas. Un pedido ya confirmado
  * no se consulta.
  *
- * `schedule` corre los emails después de responder (la página pasa `after`); sin él, se esperan acá.
- * Nunca tira: si falla, el pedido sigue como estaba y el aviso o la próxima visita lo arreglan.
+ * `schedule` corre los emails y la factura después de responder, cada uno en su tarea, como el aviso (la página
+ * pasa `after`); sin él, se esperan acá. Nunca tira: si falla, el pedido sigue como estaba y el aviso o la
+ * próxima visita lo arreglan.
  */
 export async function reconcileOrder(
   db: Db,
@@ -172,8 +183,14 @@ export async function reconcileOrder(
     const payment = await paymentOfOrder(client, order, paymentIdHint);
     if (payment === null) return;
     const outcome = await applyProviderPayment(db, client.id, payment, now);
-    if (schedule) schedule(() => notifyPaymentOutcome(db, outcome));
-    else await notifyPaymentOutcome(db, outcome);
+    const tasks = [
+      () => notifyPaymentOutcome(db, outcome),
+      () => invoicingAfterPayment(db, outcome, { now: () => now }),
+    ];
+    for (const task of tasks) {
+      if (schedule) scheduleQuietly(schedule, task);
+      else await task();
+    }
   } catch (error) {
     console.error("[pagos] no se pudo consultar el pago al volver:", errorName(error));
   }

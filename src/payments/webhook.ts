@@ -16,9 +16,13 @@
 // un cuerpo cambiado no pueden hacer más que pedir que se mire de nuevo un pago.
 //
 // Los logs llevan solo el paso y el tipo de error, y de un pago que no coincide con su pedido, los dos ids.
+//
+// Después de responder salen los emails y la factura (o la nota de crédito de un reembolso), cada uno en su
+// tarea: nunca dentro de la transacción del pago, y ninguno puede cambiar la respuesta.
 
 import { readLimitedText } from "@/admin/interest/endpoint";
 import type { Db } from "@/db/client";
+import { invoicingAfterPayment } from "@/invoicing/after-payment";
 import { applyProviderPayment } from "./apply";
 import { notifyPaymentOutcome } from "./emails";
 import { getMercadoPagoClient, verifyWebhookSignature } from "./mercadopago";
@@ -90,13 +94,16 @@ async function paymentToLookUp(request: Request, signedDataId: string): Promise<
   return null;
 }
 
-/** Programa los emails. Si ni eso se puede, el pago igual quedó aplicado: va al log y se responde 200. */
-function scheduleEmails(deps: MercadoPagoWebhookDeps, task: () => Promise<void>): void {
+/**
+ * Programa una tarea para después de responder: los emails o la factura. Si ni eso se puede, el pago igual quedó
+ * aplicado: `failureMessage` va al log y se responde 200.
+ */
+function scheduleAfterAnswer(deps: MercadoPagoWebhookDeps, failureMessage: string, task: () => Promise<void>): void {
   const schedule = deps.schedule ?? ((scheduled) => void scheduled());
   try {
     schedule(task);
   } catch (error) {
-    console.error("[mercadopago] no se pudieron programar los emails:", errorName(error));
+    console.error(`[mercadopago] ${failureMessage}:`, errorName(error));
   }
 }
 
@@ -123,7 +130,11 @@ async function lookUpAndApply(
       // Solo ids: un cobro doble o un monto distinto queda en el log aunque el email no salga.
       console.error(`[mercadopago] el pago ${outcome.providerPaymentId} no coincide con el pedido ${outcome.orderId}`);
     }
-    scheduleEmails(deps, () => notifyPaymentOutcome(db, outcome));
+    scheduleAfterAnswer(deps, "no se pudieron programar los emails", () => notifyPaymentOutcome(db, outcome));
+    // Si ARCA falla, el comprobante queda pendiente y lo emite el próximo pago o la tarea diaria.
+    scheduleAfterAnswer(deps, "no se pudo programar la facturación", () =>
+      invoicingAfterPayment(db, outcome, { now: deps.now }),
+    );
     return ok();
   } catch (error) {
     console.error("[mercadopago] no se pudo aplicar el pago:", errorName(error));

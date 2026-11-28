@@ -433,6 +433,14 @@
       "link": "Leia aqui: {url}",
       "signature": "Tomás Allami (Tallami)"
     },
+    "unused": {
+      "subject": "Seu {service} está esperando por você",
+      "greeting": "Olá, {name}:",
+      "pending": "Sua compra de {service} de {date} ainda não foi usada.",
+      "chat": "Escreva para mim pelo chat do seu portal e a gente combina: {url}",
+      "refund": "Se a compra continuar sem uso {days} dias depois de feita, eu devolvo tudo o que você pagou.",
+      "signature": "Tomás Allami (Tallami)"
+    },
     "request": {
       "greeting": "Olá, {name}:",
       "signature": "Tomás Allami (Tallami)",

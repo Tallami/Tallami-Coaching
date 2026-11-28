@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { Db } from "@/db/client";
 import { isDbConfigured } from "@/db/config";
 import { orders, portalAccounts, sales } from "@/db/schema";
+import { invoicingAfterPayment } from "@/invoicing/after-payment";
 import { SITE_URL } from "@/lib/site-url";
 import { getPaymentAvailability } from "@/payments/availability";
 import { reconcileOrder, startCheckout } from "@/payments/checkout";
@@ -15,8 +16,10 @@ import { createTestDb } from "../helpers/db";
 import { insertTestOrder, testPayment } from "../helpers/orders";
 import { insertTestAccount } from "../helpers/portal";
 
-// El envío de verdad se prueba en `payments-emails.test.ts`: acá importa si se manda y cuándo.
+// El envío de verdad se prueba en `payments-emails.test.ts`, y la factura en `invoicing-after-payment.test.ts`:
+// acá importa si se mandan y cuándo.
 vi.mock("@/payments/emails", () => ({ notifyPaymentOutcome: vi.fn(async () => undefined) }));
+vi.mock("@/invoicing/after-payment", () => ({ invoicingAfterPayment: vi.fn(async () => undefined) }));
 // En Vercel el portal pide una `DATABASE_URL`: estos tests le pasan la base en memoria y nunca la necesitan.
 vi.mock("@/db/config", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/db/config")>();
@@ -94,6 +97,7 @@ beforeEach(async () => {
   stubReadyEnv();
   vi.spyOn(console, "error").mockImplementation(() => undefined);
   vi.mocked(notifyPaymentOutcome).mockClear();
+  vi.mocked(invoicingAfterPayment).mockClear();
   await savePesosPerDollar(db, "1500");
   const id = await insertTestAccount(db, {
     provider: "discord",
@@ -697,9 +701,44 @@ describe("reconcileOrder", () => {
 
     expect((await orderRow(order.id)).status).toBe("approved");
     expect(notifyPaymentOutcome).not.toHaveBeenCalled();
-    expect(tasks).toHaveLength(1);
+    // Los emails y la factura, cada uno en su tarea.
+    expect(tasks).toHaveLength(2);
     await tasks[0]();
     expect(notifyPaymentOutcome).toHaveBeenCalledTimes(1);
+  });
+
+  test("the invoice goes the same way as the emails: scheduled after the response, with the outcome and the clock of the page", async () => {
+    const order = await orderOfAccount();
+    const tasks: (() => Promise<void>)[] = [];
+
+    await reconcileOrder(db, paying(testPayment(order.id)), order, "123456789", NOW, (task) => tasks.push(task));
+
+    expect(invoicingAfterPayment).not.toHaveBeenCalled();
+    for (const task of tasks) await task();
+    expect(invoicingAfterPayment).toHaveBeenCalledTimes(1);
+    const [usedDb, outcome, options] = vi.mocked(invoicingAfterPayment).mock.calls[0];
+    expect(usedDb).toBe(db);
+    expect(outcome).toMatchObject({ kind: "sale-created", orderId: order.id, status: "paid" });
+    expect(options?.now?.()).toEqual(NOW);
+  });
+
+  test("without a scheduler the invoice is awaited here too, once, and a repeated return does not ask for it again", async () => {
+    const order = await orderOfAccount();
+    const client = paying(testPayment(order.id));
+
+    await reconcileOrder(db, client, order, "123456789", NOW);
+    await reconcileOrder(db, client, await orderRow(order.id), "123456789", NOW);
+
+    expect(invoicingAfterPayment).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(invoicingAfterPayment).mock.calls[0][1]).toMatchObject({ kind: "sale-created" });
+  });
+
+  test("with no payment yet there is no invoice to ask for", async () => {
+    const order = await orderOfAccount();
+
+    await reconcileOrder(db, paying(null), order, null, NOW);
+
+    expect(invoicingAfterPayment).not.toHaveBeenCalled();
   });
 
   test("Mercado Pago fails: it never throws, the order stays as it was and only the type of error is logged", async () => {
