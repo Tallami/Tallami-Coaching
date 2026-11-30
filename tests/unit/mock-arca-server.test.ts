@@ -84,15 +84,21 @@ function creditRequest(associated: VoucherRequest["associated"], overrides: Part
   return { ...invoiceRequest(), kind: "credit_note", associated, ...overrides };
 }
 
-async function setFailures(times: unknown): Promise<Response> {
+async function setFailures(times: unknown, amountArsMinor?: unknown): Promise<Response> {
   return fetch(`${base}/test/arca/fail`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ times }),
+    body: JSON.stringify(amountArsMinor === undefined ? { times } : { times, amountArsMinor }),
   });
 }
 
-async function failures(): Promise<{ remaining: number; failed: number }> {
+interface Failures {
+  remaining: number;
+  failed: number;
+  refused: Array<{ kind: string; amountArsMinor: number; date: string }>;
+}
+
+async function failures(): Promise<Failures> {
   return (await fetch(`${base}/test/arca/fail`)).json();
 }
 
@@ -178,7 +184,7 @@ describe("the fake ARCA, through the real fake issuer", () => {
     await expect(issuer.lastNumber("invoice")).rejects.toBeInstanceOf(IssuerUnavailableError);
     await expect(issuer.lastNumber("credit_note")).rejects.toBeInstanceOf(IssuerUnavailableError);
     await expect(issuer.lastNumber("invoice")).resolves.toEqual(expect.any(Number));
-    expect(await failures()).toEqual({ remaining: 0, failed: before.failed + 2 });
+    expect(await failures()).toMatchObject({ remaining: 0, failed: before.failed + 2 });
 
     await setFailures(1000);
     await setFailures(0);
@@ -186,11 +192,41 @@ describe("the fake ARCA, through the real fake issuer", () => {
     expect((await failures()).remaining).toBe(0);
   });
 
+  test("with an amount, only the authorizations of that amount are refused (a 422, so nothing is left half done), and the tests see them", async () => {
+    const issuer = new FakeIssuer(arcaBase);
+    const before = await failures();
+
+    const armed = await setFailures(1000, 777_700);
+    expect(armed.status).toBe(200);
+    expect(await armed.json()).toEqual({ remaining: 1000 });
+    const refused = await issuer.authorize(invoiceRequest({ amountArsMinor: 777_700 })).catch((caught: unknown) => caught);
+    const other = await issuer.authorize(invoiceRequest({ amountArsMinor: 888_800 }));
+
+    expect(refused).toBeInstanceOf(IssuerRejectedError);
+    expect(other.number).toBeGreaterThan(0);
+    await expect(issuer.lastNumber("invoice")).resolves.toBe(other.number);
+    expect(await failures()).toEqual({
+      remaining: before.remaining,
+      failed: before.failed,
+      refused: [...before.refused, { kind: "invoice", amountArsMinor: 777_700, date: today }],
+    });
+    expect((await listed()).filter((voucher) => voucher.amountArsMinor === 777_700)).toEqual([]);
+
+    await setFailures(0, 777_700);
+    await expect(issuer.authorize(invoiceRequest({ amountArsMinor: 777_700 }))).resolves.toMatchObject({
+      number: other.number + 1,
+    });
+  });
+
   test.each([-1, 1.5, "2", null, 100_001])("a count of failures that is not a whole number from 0 to 100000 (%j) is refused", async (times) => {
     const response = await setFailures(times);
 
     expect(response.status).toBe(400);
     expect((await failures()).remaining).toBe(0);
+  });
+
+  test.each([0, -5, 1.5, "777700"])("an amount that is not a whole number of cents above 0 (%j) is refused", async (amount) => {
+    expect((await setFailures(1, amount)).status).toBe(400);
   });
 
   test("the real vouchers with the fake issuer: a sale paid today gets its invoice, marked in the sale, and then its credit note", async () => {

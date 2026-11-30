@@ -9,13 +9,13 @@
 // cobrada y no entregada, sin códigos de replay enviados, sin fecha de sesión o de entrega (`dueAt`) y sin
 // ninguna entrega cargada.
 
-import { and, asc, eq, gte, inArray, isNull, lte, sql, type SQL } from "drizzle-orm";
+import { and, asc, eq, gt, gte, inArray, isNull, lte, sql, type SQL } from "drizzle-orm";
 import { todayInArgentina } from "@/admin/dates";
 import { addDays } from "@/admin/metrics/period";
 import { SERVICES, type ServiceId } from "@/content/services";
 import type { Db } from "@/db/client";
 import { customers, deliveries, orders, sales } from "@/db/schema";
-import { UNUSED_POLICY_FROM } from "@/payments/policy";
+import { UNUSED_POLICY_FROM, UNUSED_REFUND_DAYS, UNUSED_REMINDER_DAYS } from "@/payments/policy";
 
 // Los plazos viven con los demás de los pagos (`src/payments/policy.ts`), que también leen los textos legales.
 export { UNUSED_POLICY_FROM, UNUSED_REFUND_DAYS, UNUSED_REMINDER_DAYS } from "@/payments/policy";
@@ -38,7 +38,7 @@ const SERVICE_ITEMS: readonly string[] = SERVICES.map((service) => service.id);
 /** Las compras de la web: las de un pedido de Mercado Pago. */
 const WEB_PROVIDER = "mercadopago";
 /** Cuántas trae una lista como mucho: una corrida tiene que terminar (son pocas por mes). */
-const UNUSED_LIST_LIMIT = 500;
+export const UNUSED_LIST_LIMIT = 500;
 
 /**
  * Lo que hace que una venta cuente como compra sin usar, sin mirar cuántos días tiene. Lo usa también el aviso,
@@ -57,15 +57,8 @@ export function isUnusedPurchase(): SQL {
   ) as SQL;
 }
 
-/**
- * Las compras sin usar cobradas hace `minDays` días o más (días de Argentina, contados desde `now`), las más
- * viejas primero. Con 120, las que esperan el aviso (o ya lo tienen); con 150, las que hay que devolver.
- */
-export async function listUnusedPurchases(db: Db, now: Date, minDays: number): Promise<UnusedPurchase[]> {
-  if (!Number.isSafeInteger(minDays) || minDays < 0) {
-    throw new RangeError("Los días de una compra sin usar son un entero desde 0.");
-  }
-  const latestPaidOn = addDays(todayInArgentina(now), -minDays);
+/** Las compras sin usar que además cumplen `where`, las más viejas primero. */
+async function selectUnused(db: Db, where: SQL | undefined): Promise<UnusedPurchase[]> {
   const rows = await db
     .select({
       saleId: sales.id,
@@ -78,9 +71,36 @@ export async function listUnusedPurchases(db: Db, now: Date, minDays: number): P
     })
     .from(sales)
     .innerJoin(customers, eq(customers.id, sales.customerId))
-    .where(and(isUnusedPurchase(), lte(sales.paidOn, latestPaidOn)))
+    .where(and(isUnusedPurchase(), where))
     .orderBy(asc(sales.paidOn), asc(sales.createdAt), asc(sales.id))
     .limit(UNUSED_LIST_LIMIT);
   // `isUnusedPurchase` ya pide uno de los cuatro servicios y una fecha de cobro.
   return rows.map((row) => ({ ...row, item: row.item as ServiceId, paidOn: row.paidOn as string }));
+}
+
+/**
+ * Las compras sin usar cobradas hace `minDays` días o más (días de Argentina, contados desde `now`), las más
+ * viejas primero. Con 150, las que hay que devolver.
+ */
+export async function listUnusedPurchases(db: Db, now: Date, minDays: number): Promise<UnusedPurchase[]> {
+  if (!Number.isSafeInteger(minDays) || minDays < 0) {
+    throw new RangeError("Los días de una compra sin usar son un entero desde 0.");
+  }
+  return selectUnused(db, lte(sales.paidOn, addDays(todayInArgentina(now), -minDays)));
+}
+
+/**
+ * Las que esperan el aviso: de 120 días o más y de menos de 150 (a esas ya les toca la devolución), todavía sin
+ * aviso. Todo en la consulta: las que no lo esperan nunca ocupan el lugar de una que sí.
+ */
+export async function listPurchasesToRemind(db: Db, now: Date): Promise<UnusedPurchase[]> {
+  const today = todayInArgentina(now);
+  return selectUnused(
+    db,
+    and(
+      lte(sales.paidOn, addDays(today, -UNUSED_REMINDER_DAYS)),
+      gt(sales.paidOn, addDays(today, -UNUSED_REFUND_DAYS)),
+      isNull(sales.unusedReminderSentAt),
+    ),
+  );
 }

@@ -39,7 +39,14 @@
 //   POST /test/arca/fail         `{ times }`: las próximas `times` emisiones fallan (0 vuelve a la normalidad).
 //                                Fallan al empezar, como un ARCA que no responde: el pedido del último número
 //                                contesta 503, así no queda ningún intento anotado y un reintento emite enseguida.
-//   GET  /test/arca/fail         `{ remaining, failed }`: cuántas fallas quedan y cuántas emisiones fallaron.
+//                                `{ times, amountArsMinor }`: en cambio, ARCA rechaza (422) las próximas `times`
+//                                autorizaciones de ese importe, y las anota. Un test con un importe que es solo
+//                                suyo ve así que su comprobante se pidió y quedó pendiente. Es un rechazo y no un
+//                                ARCA mudo: un pedido de autorización sin respuesta deja un intento que frena ese
+//                                tipo de comprobante 10 minutos, y el servidor es de todos.
+//   GET  /test/arca/fail         `{ remaining, failed, refused }`: cuántas fallas al empezar quedan, cuántas
+//                                emisiones fallaron así, y las autorizaciones rechazadas por importe
+//                                (`{ kind, amountArsMinor, date }`), en orden.
 //   GET  /test/arca/vouchers     Los comprobantes autorizados, en orden, con su factura asociada si son notas.
 //   GET  /health                 200: Playwright espera esta dirección para saber que arrancó.
 //
@@ -88,6 +95,9 @@ const arcaLastDate = { invoice: null, credit_note: null };
 /** Cuántas emisiones más fallan (`POST /test/arca/fail`) y cuántas fallaron desde que arrancó. */
 let arcaFailuresLeft = 0;
 let arcaFailed = 0;
+/** Importe → cuántas autorizaciones más de ese importe se rechazan; y las que ya se rechazaron, en orden. */
+const arcaRefusals = new Map();
+const arcaRefused = [];
 
 function send(response, status, body, headers = {}) {
   response.writeHead(status, { "Cache-Control": "no-store", ...headers });
@@ -322,6 +332,12 @@ async function authorizeVoucher(request, response) {
   }
   const problem = shapeProblem(body);
   if (problem !== null) return rejectVoucher(response, [], `El pedido no tiene la forma del contrato (${problem}).`);
+  const refusalsLeft = arcaRefusals.get(body.amountArsMinor) ?? 0;
+  if (refusalsLeft > 0) {
+    arcaRefusals.set(body.amountArsMinor, refusalsLeft - 1);
+    arcaRefused.push({ kind: body.kind, amountArsMinor: body.amountArsMinor, date: body.date });
+    return rejectVoucher(response, [], "Rechazo de prueba del servidor falso (POST /test/arca/fail).");
+  }
   const broken = arcaRuleBroken(body);
   if (broken !== null) return rejectVoucher(response, ...broken);
 
@@ -353,14 +369,23 @@ function findVoucher(response, kind, number) {
   return sendJson(response, 200, { number, date, amountArsMinor, cae, caeDueOn });
 }
 
-/** `POST /test/arca/fail`: cuántas emisiones fallan desde ahora (pisa lo que quedaba). */
+/**
+ * `POST /test/arca/fail`: cuántas emisiones fallan desde ahora (pisa lo que quedaba); con `amountArsMinor`,
+ * cuántas autorizaciones de ese importe se rechazan.
+ */
 async function setArcaFailures(request, response) {
-  const { times } = JSON.parse(await readBody(request));
+  const { times, amountArsMinor } = JSON.parse(await readBody(request));
   if (!Number.isSafeInteger(times) || times < 0 || times > MAX_ARCA_FAILURES) {
     return sendJson(response, 400, { error: "invalid_times" });
   }
-  arcaFailuresLeft = times;
-  return sendJson(response, 200, { remaining: arcaFailuresLeft });
+  if (amountArsMinor === undefined) {
+    arcaFailuresLeft = times;
+    return sendJson(response, 200, { remaining: arcaFailuresLeft });
+  }
+  if (!isPositiveInteger(amountArsMinor)) return sendJson(response, 400, { error: "invalid_amount" });
+  if (times === 0) arcaRefusals.delete(amountArsMinor);
+  else arcaRefusals.set(amountArsMinor, times);
+  return sendJson(response, 200, { remaining: times });
 }
 
 /** Lo que pide el emisor falso. `null` si no es ninguna de esas rutas. */
@@ -394,7 +419,9 @@ async function handle(request, response) {
     if (route === "GET /test/preferences") return sendJson(response, 200, [...preferences.values()]);
     if (route === "GET /test/emails") return sendJson(response, 200, emails);
     if (route === "GET /test/arca/vouchers") return sendJson(response, 200, arcaVouchers);
-    if (route === "GET /test/arca/fail") return sendJson(response, 200, { remaining: arcaFailuresLeft, failed: arcaFailed });
+    if (route === "GET /test/arca/fail") {
+      return sendJson(response, 200, { remaining: arcaFailuresLeft, failed: arcaFailed, refused: arcaRefused });
+    }
     if (route === "POST /test/arca/fail") return await setArcaFailures(request, response);
     const arca = arcaRoute(request, url, response);
     if (arca !== null) return await arca;

@@ -3,11 +3,12 @@ import { eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { addDays } from "@/admin/metrics/period";
 import type { Db } from "@/db/client";
-import { deliveries, portalAccounts, sales } from "@/db/schema";
+import { customers, deliveries, orders, portalAccounts, sales } from "@/db/schema";
 import type { EmailMessage } from "@/email/send";
 import type { InvoicingSetup } from "@/invoicing/config";
 import { runDailyJobs } from "@/invoicing/daily";
 import {
+  UNUSED_LIST_LIMIT,
   UNUSED_POLICY_FROM,
   UNUSED_REFUND_DAYS,
   UNUSED_REMINDER_DAYS,
@@ -15,23 +16,41 @@ import {
 } from "@/invoicing/unused";
 import { invoiceSale } from "@/invoicing/vouchers";
 import { SITE_URL } from "@/lib/site-url";
+import { applyProviderPayment, type ApplyOutcome } from "@/payments/apply";
 import * as policy from "@/payments/policy";
 import { createTestDb } from "../helpers/db";
-import { MemoryIssuer, TEST_INVOICING_CONFIG, TEST_PRODUCTION_CONFIG, at, insertCollectedSale, saleRow, vouchersOf } from "../helpers/invoicing";
-import { insertTestOrder } from "../helpers/orders";
+import {
+  MemoryIssuer,
+  TEST_INVOICING_CONFIG,
+  TEST_PRODUCTION_CONFIG,
+  at,
+  creditNotesOf,
+  insertCollectedSale,
+  saleRow,
+  vouchersOf,
+} from "../helpers/invoicing";
+import { insertTestOrder, testPayment } from "../helpers/orders";
 import { insertTestAccount, insertTestCustomer, insertTestSale } from "../helpers/portal";
 import en from "../../messages/en.json";
 import es from "../../messages/es.json";
 import pt from "../../messages/pt.json";
 
-// La tarea diaria: reintenta los comprobantes pendientes y avisa a los 120 días de una compra que sigue sin
-// usar. Las compras sin usar son las de la web por Mercado Pago, de los cuatro servicios, desde los términos
-// nuevos. "Hoy" es el 1 de junio de 2027: hay compras de más de 150 días desde `UNUSED_POLICY_FROM`.
+// La tarea diaria: reintenta los comprobantes pendientes, anota la factura que les falta a las ventas de la web
+// de los últimos 10 días y avisa a los 120 días de una compra que sigue sin usar. Las compras sin usar son las
+// de la web por Mercado Pago, de los cuatro servicios, desde los términos nuevos.
+//
+// Dos "hoy": para las compras sin usar, el 1 de junio de 2027 (hay compras de más de 150 días desde
+// `UNUSED_POLICY_FROM`), que se pasa como el "ahora" del negocio sin tocar el reloj; para lo que se emite, el 20
+// de noviembre de 2026, con el reloj ahí porque el ARCA en memoria mira las fechas contra él. El reloj nunca va
+// adelante del real: ver `at` en `tests/helpers/invoicing.ts`.
 
 const TODAY = "2027-06-01";
 const NOW = new Date(`${TODAY}T09:00:00.000-03:00`);
 /** El día siguiente, a la misma hora: la próxima corrida. */
 const TOMORROW = new Date(`${addDays(TODAY, 1)}T09:00:00.000-03:00`);
+/** El "hoy" de lo que se emite, un día que ya pasó. */
+const ISSUE_TODAY = "2026-11-20";
+const ISSUE_NOW = new Date(`${ISSUE_TODAY}T10:00:00.000-03:00`);
 const SETUP: InvoicingSetup = { on: true, config: TEST_PRODUCTION_CONFIG };
 const OFF: InvoicingSetup = { on: false, missing: ["ARCA_CUIT"] };
 const TALLAMI_EMAIL = "tallami-privado@example.com";
@@ -105,6 +124,56 @@ async function webPurchase({
   if (fromWeb) await insertTestOrder(db, { item, saleId, status: "approved" });
   if (account) await insertTestAccount(db, { customerId, displayName: "Ana", email: STUDENT_EMAIL, ...account });
   return { saleId, customerId };
+}
+
+/**
+ * `count` compras de la web sin usar, más viejas que las de 120 días, en tres inserts: la mitad ya avisadas (de
+ * 121 a 145 días) y la otra mitad de 150 días o más (de 150 a 174), que ya no esperan el aviso.
+ */
+async function insertOlderPurchases(count: number): Promise<void> {
+  const people = await db
+    .insert(customers)
+    .values(Array.from({ length: count }, (_, index) => ({ name: `Compra vieja ${index}` })))
+    .returning({ id: customers.id });
+  const rows = await db
+    .insert(sales)
+    .values(
+      people.map(({ id }, index) => {
+        const reminded = index % 2 === 0;
+        const daysAgo = (reminded ? UNUSED_REMINDER_DAYS + 1 : UNUSED_REFUND_DAYS) + (index % 25);
+        return {
+          customerId: id,
+          item: "vodRecorded",
+          currency: "ARS",
+          amountMinor: 4_500_000,
+          arsPerUnit: "1.0000",
+          arsPerUsd: "1500.0000",
+          rateSource: "manual",
+          amountArsMinor: 4_500_000,
+          amountUsdMinor: 3000,
+          paymentMethod: "mercadopago",
+          source: "mercadopago",
+          status: "paid",
+          paidOn: addDays(TODAY, -daysAgo),
+          unusedReminderSentAt: reminded ? new Date("2027-05-01T09:00:00.000-03:00") : null,
+        };
+      }),
+    )
+    .returning({ id: sales.id });
+  await db.insert(orders).values(
+    rows.map(({ id }) => ({
+      provider: "mercadopago",
+      buyerName: "Compra vieja",
+      item: "vodRecorded",
+      amountUsdMinor: 3000,
+      arsPerUsd: "1500.0000",
+      amountArsMinor: 4_500_000,
+      status: "approved",
+      locale: "es",
+      saleId: id,
+      expiresAt: new Date("2026-12-02T09:00:00.000-03:00"),
+    })),
+  );
 }
 
 async function listedIds(minDays: number = UNUSED_REMINDER_DAYS): Promise<string[]> {
@@ -201,30 +270,38 @@ describe("listUnusedPurchases", () => {
   });
 });
 
+/** Una venta cobrada (sin pedido de la web) el día antes de `ISSUE_TODAY`, con su factura pendiente: ARCA no respondió. */
+async function pendingInvoice(): Promise<string> {
+  const saleId = await insertCollectedSale(db, { paidOn: addDays(ISSUE_TODAY, -1) });
+  issuer.unavailable = true;
+  await invoiceSale(db, issuer, TEST_PRODUCTION_CONFIG, saleId, ISSUE_NOW);
+  issuer.unavailable = false;
+  return saleId;
+}
+
+function saleIdOf(outcome: ApplyOutcome): string {
+  if (outcome.kind !== "sale-created" && outcome.kind !== "sale-updated") throw new Error(`Sin venta: ${outcome.kind}.`);
+  return outcome.saleId;
+}
+
 describe("runDailyJobs: the pending vouchers", () => {
-  // El ARCA en memoria mira las fechas contra su "hoy", el del reloj: acá el reloj es el de `NOW`.
+  // El ARCA en memoria mira las fechas contra su "hoy", el del reloj.
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ["Date"] });
-    at(NOW);
+    at(ISSUE_NOW);
   });
 
   test("retries the pending vouchers and counts what got authorized", async () => {
-    const saleId = await insertCollectedSale(db, { paidOn: addDays(TODAY, -1) });
-    issuer.unavailable = true;
-    await invoiceSale(db, issuer, TEST_PRODUCTION_CONFIG, saleId, NOW);
-    issuer.unavailable = false;
+    const saleId = await pendingInvoice();
 
-    expect(await runDailyJobs(db, NOW, { setup: SETUP, issuer })).toEqual({ retried: 1, reminders: 0 });
+    expect(await runDailyJobs(db, ISSUE_NOW, { setup: SETUP, issuer })).toEqual({ retried: 1, reminders: 0 });
 
-    expect(await vouchersOf(db, saleId)).toMatchObject([{ status: "authorized", issuedOn: addDays(TODAY, -1) }]);
+    expect(await vouchersOf(db, saleId)).toMatchObject([{ status: "authorized", issuedOn: addDays(ISSUE_TODAY, -1) }]);
     expect(issuer.authorizeCalls).toHaveLength(1);
   });
 
   test("with invoicing off it retries nothing and does not throw, and the reminders still go out", async () => {
-    const saleId = await insertCollectedSale(db, { paidOn: addDays(TODAY, -1) });
-    issuer.unavailable = true;
-    await invoiceSale(db, issuer, TEST_PRODUCTION_CONFIG, saleId, NOW);
-    issuer.unavailable = false;
+    const saleId = await pendingInvoice();
     await webPurchase({ account: {} });
     const { sent, transport } = recorder();
 
@@ -238,15 +315,108 @@ describe("runDailyJobs: the pending vouchers", () => {
   });
 
   test("a homologación setup retries only its own vouchers", async () => {
-    const saleId = await insertCollectedSale(db, { paidOn: addDays(TODAY, -1) });
-    issuer.unavailable = true;
-    await invoiceSale(db, issuer, TEST_PRODUCTION_CONFIG, saleId, NOW);
-    issuer.unavailable = false;
+    await pendingInvoice();
 
-    expect(await runDailyJobs(db, NOW, { setup: { on: true, config: TEST_INVOICING_CONFIG }, issuer })).toEqual({
+    expect(await runDailyJobs(db, ISSUE_NOW, { setup: { on: true, config: TEST_INVOICING_CONFIG }, issuer })).toEqual({
       retried: 0,
       reminders: 0,
     });
+  });
+
+  test("a chargeback gets no credit note on its own, not even from the daily task; a sale Tallami marked refunded does", async () => {
+    const [chargedBack, refunded] = [await insertTestOrder(db), await insertTestOrder(db)];
+    const paid: ApplyOutcome[] = [];
+    for (const [index, order] of [chargedBack, refunded].entries()) {
+      const payment = testPayment(order.id, { providerPaymentId: `100${index}`, approvedAt: ISSUE_NOW });
+      paid.push(await applyProviderPayment(db, "mercadopago", payment, ISSUE_NOW));
+    }
+    for (const outcome of paid) await invoiceSale(db, issuer, TEST_PRODUCTION_CONFIG, saleIdOf(outcome), ISSUE_NOW);
+    const chargeback = testPayment(chargedBack.id, { providerPaymentId: "1000", status: "charged_back", approvedAt: ISSUE_NOW });
+    await applyProviderPayment(db, "mercadopago", chargeback, ISSUE_NOW);
+    await db.update(sales).set({ status: "refunded" }).where(eq(sales.id, saleIdOf(paid[1])));
+    expect((await saleRow(db, saleIdOf(paid[0]))).status).toBe("refunded");
+
+    expect(await runDailyJobs(db, ISSUE_NOW, { setup: SETUP, issuer })).toEqual({ retried: 1, reminders: 0 });
+    await runDailyJobs(db, ISSUE_NOW, { setup: SETUP, issuer });
+
+    expect(await creditNotesOf(db, saleIdOf(paid[0]))).toEqual([]);
+    expect(await creditNotesOf(db, saleIdOf(paid[1]))).toMatchObject([{ status: "authorized", amountArsMinor: 4_500_000 }]);
+  });
+});
+
+describe("runDailyJobs: web sales left without an invoice", () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    at(ISSUE_NOW);
+  });
+
+  test("invoices the Mercado Pago sales paid in the last 10 days that have no invoice yet, the oldest first", async () => {
+    const tenDaysAgo = await webPurchase({ sale: { paidOn: addDays(ISSUE_TODAY, -10) } });
+    const today = await webPurchase({ sale: { paidOn: ISSUE_TODAY, amountMinor: 9_000_000, amountArsMinor: 9_000_000 } });
+
+    expect(await runDailyJobs(db, ISSUE_NOW, { setup: SETUP, issuer })).toEqual({ retried: 2, reminders: 0 });
+
+    expect(await vouchersOf(db, tenDaysAgo.saleId)).toMatchObject([
+      { kind: "invoice", status: "authorized", issuedOn: addDays(ISSUE_TODAY, -10), late: false, amountArsMinor: 4_500_000 },
+    ]);
+    expect(await vouchersOf(db, today.saleId)).toMatchObject([
+      { kind: "invoice", status: "authorized", issuedOn: ISSUE_TODAY, amountArsMinor: 9_000_000 },
+    ]);
+    expect(issuer.authorizeCalls.map((call) => call.date)).toEqual([addDays(ISSUE_TODAY, -10), ISSUE_TODAY]);
+  });
+
+  test("leaves alone a sale paid 11 days ago or after today, one loaded by hand and one already invoiced by hand", async () => {
+    const left = [
+      await webPurchase({ sale: { paidOn: addDays(ISSUE_TODAY, -11) } }),
+      await webPurchase({ sale: { paidOn: addDays(ISSUE_TODAY, 1) } }),
+      await webPurchase({ fromWeb: false, sale: { paidOn: ISSUE_TODAY } }),
+      await webPurchase({
+        sale: {
+          paidOn: ISSUE_TODAY,
+          invoiceStatus: "issued",
+          invoiceType: "C",
+          invoiceNumber: "00003-00000012",
+          invoicedOn: ISSUE_TODAY,
+        },
+      }),
+    ];
+
+    expect(await runDailyJobs(db, ISSUE_NOW, { setup: SETUP, issuer })).toEqual({ retried: 0, reminders: 0 });
+
+    for (const { saleId } of left) expect(await vouchersOf(db, saleId)).toEqual([]);
+    expect(issuer.authorizeCalls).toEqual([]);
+  });
+
+  test("works in its own environment: an invoice of homologación is left as it was, and the sale still gets its own", async () => {
+    const { saleId } = await webPurchase({ sale: { paidOn: addDays(ISSUE_TODAY, -1) } });
+    issuer.unavailable = true;
+    await invoiceSale(db, issuer, TEST_INVOICING_CONFIG, saleId, ISSUE_NOW);
+    issuer.unavailable = false;
+    const [trial] = await vouchersOf(db, saleId);
+
+    expect(await runDailyJobs(db, ISSUE_NOW, { setup: SETUP, issuer })).toEqual({ retried: 1, reminders: 0 });
+
+    const rows = await vouchersOf(db, saleId);
+    expect(rows.find((row) => row.environment === "homologacion")).toEqual(trial);
+    expect(rows.find((row) => row.environment === "produccion")).toMatchObject({ kind: "invoice", status: "authorized" });
+  });
+
+  test("a sale that already has its invoice in this environment is left to the retry, and gets no second one", async () => {
+    const { saleId } = await webPurchase({ sale: { paidOn: addDays(ISSUE_TODAY, -1) } });
+    await invoiceSale(db, issuer, TEST_PRODUCTION_CONFIG, saleId, ISSUE_NOW);
+
+    expect(await runDailyJobs(db, ISSUE_NOW, { setup: SETUP, issuer })).toEqual({ retried: 0, reminders: 0 });
+
+    expect(await vouchersOf(db, saleId)).toHaveLength(1);
+    expect(issuer.authorizeCalls).toHaveLength(1);
+  });
+
+  test("with invoicing off it writes nothing down", async () => {
+    const { saleId } = await webPurchase({ sale: { paidOn: ISSUE_TODAY } });
+
+    expect(await runDailyJobs(db, ISSUE_NOW, { setup: OFF, issuer })).toEqual({ retried: 0, reminders: 0 });
+
+    expect(await vouchersOf(db, saleId)).toEqual([]);
   });
 });
 
@@ -293,7 +463,7 @@ describe("runDailyJobs: the reminder at 120 days", () => {
     expect(english?.subject).toContain(en.Portal.items.vodLive);
     expect(english?.text).toContain(`${SITE_URL}/en/portal/mensajes`);
     expect(english?.text).toMatch(/Write to me/);
-    expect(english?.text).toMatch(/[A-Z][a-z]{2} \d{1,2}, 2027/);
+    expect(english?.text).toContain(`Your ${en.Portal.items.vodLive} purchase from Feb 1, 2027 hasn't been used yet.`);
   });
 
   test("without an email in the account it sends nothing, does not throw and does not mark the sale: it goes out once there is one", async () => {
@@ -345,6 +515,41 @@ describe("runDailyJobs: the reminder at 120 days", () => {
     const { sent, transport } = recorder();
     expect(await runDailyJobs(db, TOMORROW, { setup: OFF, email: { transport } })).toEqual({ retried: 0, reminders: 1 });
     expect(sent).toHaveLength(1);
+  });
+
+  test("something that breaks after the reminder is written down releases it: the next day it is tried again", async () => {
+    const { saleId } = await webPurchase({ account: {} });
+    vi.resetModules();
+    vi.doMock("@/email/send", async (importOriginal) => ({
+      ...(await importOriginal<typeof import("@/email/send")>()),
+      sendPublicEmail: vi.fn(async () => {
+        throw new Error(`se cortó mandando a ${STUDENT_EMAIL}`);
+      }),
+    }));
+    try {
+      const fresh = await import("@/invoicing/daily");
+      await expect(fresh.runDailyJobs(db, NOW, { setup: OFF })).resolves.toEqual({ retried: 0, reminders: 0 });
+    } finally {
+      vi.doUnmock("@/email/send");
+      vi.resetModules();
+    }
+    expect((await saleRow(db, saleId)).unusedReminderSentAt).toBeNull();
+    expect(vi.mocked(console.error).mock.calls.flat().map(String).join("\n")).not.toContain(STUDENT_EMAIL);
+
+    const { sent, transport } = recorder();
+    expect(await runDailyJobs(db, TOMORROW, { setup: OFF, email: { transport } })).toEqual({ retried: 0, reminders: 1 });
+    expect(sent).toHaveLength(1);
+  });
+
+  test("the oldest purchases, already reminded or of 150 days, never hide one that is waiting for its reminder", async () => {
+    await insertOlderPurchases(UNUSED_LIST_LIMIT);
+    const waiting = await webPurchase({ account: {} });
+    const { sent, transport } = recorder();
+
+    expect(await runDailyJobs(db, NOW, { setup: OFF, email: { transport } })).toEqual({ retried: 0, reminders: 1 });
+
+    expect(sent.map((email) => email.to)).toEqual([STUDENT_EMAIL]);
+    expect((await saleRow(db, waiting.saleId)).unusedReminderSentAt).toEqual(NOW);
   });
 
   test("two runs at once send a single email", async () => {

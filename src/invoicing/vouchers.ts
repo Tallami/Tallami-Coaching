@@ -6,7 +6,9 @@
 // Una venta, una factura, en cada ambiente: la base no deja dos facturas para una venta, ni dos notas de
 // crédito pendientes, ni dos comprobantes autorizados con el mismo número. Se factura todo lo cobrado
 // (`paidOn`), esté la venta como esté después; si la venta devolvió la plata (reembolsada o cancelada), en
-// cuanto su factura queda autorizada sale sola la nota de crédito por el total.
+// cuanto su factura queda autorizada sale sola la nota de crédito por el total. Salvo con un contracargo: Mercado
+// Pago todavía puede devolverle la plata a Tallami si gana la disputa, y una nota de crédito en ARCA no se
+// deshace; esa la emite Tallami a mano (`creditSale`), si corresponde.
 //
 // Una falla nunca sale de acá: el comprobante queda `pending` con el motivo (`lastError`, sin secretos ni
 // datos del alumno) y lo vuelve a intentar `retryPendingVouchers`. Si el turno está tomado, el comprobante
@@ -14,11 +16,12 @@
 //
 // Importes: el total cobrado en pesos, bruto (`sales.amountArsMinor`), nunca dólares ni el neto de comisiones.
 
-import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, not, sql, type AnyColumn, type SQL } from "drizzle-orm";
 import { todayInArgentina } from "@/admin/dates";
 import type { Db } from "@/db/client";
-import { electronicVouchers, sales } from "@/db/schema";
+import { electronicVouchers, orders, sales } from "@/db/schema";
 import { isUuid } from "@/db/uuid";
+import type { OrderStatus } from "@/payments/policy";
 import type { ArcaEnvironment, InvoicingConfig } from "./config";
 import type { VoucherIssuer, VoucherKind } from "./issuer";
 import {
@@ -54,6 +57,17 @@ export type VoucherRow = {
 const RETRY_BATCH = 50;
 /** Las ventas que devolvieron la plata: su factura lleva la nota de crédito por el total, sola. */
 const RETURNED_STATUSES = ["refunded", "cancelled"];
+/** El estado del pedido de una venta con un contracargo: su nota de crédito no sale sola. */
+const CHARGED_BACK: OrderStatus = "charged_back";
+
+/**
+ * ¿Tiene la venta de la columna `saleId` un pedido con un contracargo? Solo para un `where`: en la lista de un
+ * `select` de una sola tabla drizzle escribe las columnas sin su tabla, y adentro de la subconsulta `"id"` sería
+ * la de `orders`.
+ */
+function hasChargeback(saleId: AnyColumn): SQL {
+  return sql`exists (select 1 from ${orders} where ${orders.saleId} = ${saleId} and ${orders.status} = ${CHARGED_BACK})`;
+}
 
 function errorName(error: unknown): string {
   return error instanceof Error ? error.name : typeof error;
@@ -168,7 +182,10 @@ async function creditNoteFor(
   });
 }
 
-/** Si `invoice` es la factura autorizada de una venta que devolvió la plata, emite su nota de crédito total. */
+/**
+ * Si `invoice` es la factura autorizada de una venta que devolvió la plata, emite su nota de crédito total. Una
+ * venta con un contracargo no: esa nota la decide Tallami.
+ */
 async function creditIfReturned(
   db: Db,
   issuer: VoucherIssuer,
@@ -177,7 +194,10 @@ async function creditIfReturned(
   now: Date,
 ): Promise<Attempt | null> {
   if (invoice.kind !== "invoice" || invoice.status !== "authorized") return null;
-  const [sale] = await db.select({ status: sales.status }).from(sales).where(eq(sales.id, invoice.saleId));
+  const [sale] = await db
+    .select({ status: sales.status })
+    .from(sales)
+    .where(and(eq(sales.id, invoice.saleId), not(hasChargeback(sales.id))));
   if (!sale || !RETURNED_STATUSES.includes(sale.status)) return null;
   const note = await creditNoteFor(db, invoice.saleId, invoice.environment, undefined, now);
   if (!note || note.status === "authorized") return null;
@@ -207,7 +227,8 @@ async function followUp(
 
 /**
  * Las facturas autorizadas de esta configuración cuya venta devolvió la plata y a las que les falta anular
- * algo: les arma la nota de crédito pendiente por lo que falta (si no hay otra pendiente).
+ * algo: les arma la nota de crédito pendiente por lo que falta (si no hay otra pendiente). Las de una venta con
+ * un contracargo, no: esa nota la decide Tallami.
  */
 async function prepareMissingCreditNotes(db: Db, config: InvoicingConfig, now: Date): Promise<void> {
   const needing = await db
@@ -221,6 +242,7 @@ async function prepareMissingCreditNotes(db: Db, config: InvoicingConfig, now: D
         eq(electronicVouchers.environment, config.environment),
         eq(electronicVouchers.pointOfSale, config.pointOfSale),
         inArray(sales.status, RETURNED_STATUSES),
+        not(hasChargeback(sales.id)),
         sql`${electronicVouchers.amountArsMinor} > (
           select coalesce(sum(note.amount_ars_minor), 0) from electronic_vouchers note
           where note.associated_voucher_id = ${electronicVouchers.id}
@@ -229,6 +251,28 @@ async function prepareMissingCreditNotes(db: Db, config: InvoicingConfig, now: D
     )
     .limit(RETRY_BATCH);
   for (const { saleId } of needing) await creditNoteFor(db, saleId, config.environment, undefined, now);
+}
+
+/**
+ * Deja anotada la Factura C de la venta cobrada `saleId` en el ambiente de `config`, sin pedirla a ARCA: la que
+ * ya tiene o una nueva, pendiente. Es lo primero que se hace después de un pago, antes de cualquier pedido lento:
+ * si lo que sigue se corta, la factura ya quedó pendiente y la emite un reintento. `null` si la venta no se factura
+ * (no existe, no cobró, cobra en el futuro o ya tiene la factura anotada a mano) o si la base falló. Nunca tira.
+ */
+export async function prepareInvoice(
+  db: Db,
+  config: InvoicingConfig,
+  saleId: string,
+  now: Date = new Date(),
+): Promise<VoucherRow | null> {
+  if (!isUuid(saleId)) return null;
+  try {
+    const voucher = await invoiceVoucherFor(db, config, saleId.toLowerCase(), now);
+    return voucher ? toVoucherRow(voucher) : null;
+  } catch (error) {
+    console.error(`[facturación] no se pudo anotar la factura de la venta ${saleId} (${errorName(error)}).`);
+    return null;
+  }
 }
 
 /**

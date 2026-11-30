@@ -17,12 +17,14 @@ import { createTestDb } from "../helpers/db";
 import {
   MemoryIssuer,
   TEST_CERT_PEM,
+  TEST_INVOICING_CONFIG,
   TEST_KEY_PEM,
   TEST_PRODUCTION_CONFIG,
   TEST_STUDENT_NAME,
   after,
   at,
   creditNotesOf,
+  deferred,
   insertCollectedSale,
   pemBodyLines,
   saleRow,
@@ -36,6 +38,11 @@ import { ORDER_ARS_MINOR, insertTestOrder, testPayment } from "../helpers/orders
 
 const CONFIG = TEST_PRODUCTION_CONFIG;
 const SETUP: InvoicingSetup = { on: true, config: CONFIG };
+/** El ambiente del servidor falso, con una dirección de esta máquina donde no escucha nadie. */
+const LOCAL_SETUP: InvoicingSetup = {
+  on: true,
+  config: { ...TEST_INVOICING_CONFIG, environment: "local", fakeUrl: "http://127.0.0.1:9/arca" },
+};
 const MINUTE_MS = 60_000;
 const HOUR_MS = 60 * MINUTE_MS;
 /** Las 10 del 3 de noviembre en Argentina: el día siguiente al cobro de los pedidos de prueba. */
@@ -102,9 +109,12 @@ async function invoicedOrder(): Promise<{ orderId: string; saleId: string }> {
   return { orderId: order.id, saleId: saleIdOf(outcome) };
 }
 
-/** Otra venta cobrada el 2/11 cuya factura quedó pendiente porque ARCA no respondió: un reintento la emitiría. */
+/**
+ * Otra venta, cobrada el 1/11 (antes que los pedidos de prueba), cuya factura quedó pendiente porque ARCA no
+ * respondió: un reintento la emitiría, antes que las del 2/11.
+ */
 async function pendingInvoiceOfAnotherSale(): Promise<string> {
-  const saleId = await insertCollectedSale(db, { paidOn: "2026-11-02", amountMinor: 3_000_000, amountArsMinor: 3_000_000 });
+  const saleId = await insertCollectedSale(db, { paidOn: "2026-11-01", amountMinor: 3_000_000, amountArsMinor: 3_000_000 });
   issuer.unavailable = true;
   await invoiceSale(db, issuer, CONFIG, saleId, NOW);
   issuer.unavailable = false;
@@ -218,25 +228,86 @@ describe("invoicingAfterPayment: what each notice emits", () => {
   });
 });
 
-describe("invoicingAfterPayment: what emits nothing", () => {
-  test.each([
-    ["a partial refund", "partially_refunded", "partial-refund"],
-    ["a chargeback", "charged_back", "charged-back"],
-    ["a mediation", "in_mediation", "mediation"],
-  ] as const)("%s emits nothing, not even a retry of what is pending", async (_name, status: PaymentStatus, change) => {
-    const { orderId, saleId } = await invoicedOrder();
-    const pending = await pendingInvoiceOfAnotherSale();
-    const calls = issuer.authorizeCalls.length;
+/** Lo que deja una venta cobrada sin ser un reembolso total: tiene su factura y ninguna nota de crédito sola. */
+const KEEPS_COLLECTED = [
+  ["a partial refund", "partially_refunded", "partial-refund"],
+  ["a mediation", "in_mediation", "mediation"],
+  ["a chargeback", "charged_back", "charged-back"],
+] as const;
 
-    const outcome = await apply(orderId, { status });
-    expect(outcome).toMatchObject({ kind: "sale-updated", change, saleId });
-    await invoicingAfterPayment(db, outcome, deps());
+describe("invoicingAfterPayment: every collected sale gets its invoice", () => {
+  test.each(KEEPS_COLLECTED)(
+    "when the approval never arrived, %s creates the sale, and it still gets its invoice with no credit note",
+    async (_name, status: PaymentStatus, change) => {
+      const order = await insertTestOrder(db);
+      const outcome = await apply(order.id, { status });
+      expect(outcome).toMatchObject({ kind: "sale-updated", change });
 
-    expect(await statusesOf(saleId)).toEqual(["invoice:authorized"]);
-    expect(await statusesOf(pending)).toEqual(["invoice:pending"]);
-    expect(issuer.authorizeCalls).toHaveLength(calls);
+      await invoicingAfterPayment(db, outcome, deps());
+      await runDailyJobs(db, at(LATER), { setup: SETUP, issuer });
+
+      expect(await statusesOf(saleIdOf(outcome))).toEqual(["invoice:authorized"]);
+      expect(await saleRow(db, saleIdOf(outcome))).toMatchObject({ invoiceStatus: "issued", invoiceType: "C" });
+      expect(issuer.authorizeCalls.map((call) => call.kind)).toEqual(["invoice"]);
+    },
+  );
+
+  test.each(KEEPS_COLLECTED)(
+    "%s of an invoiced sale keeps its one invoice, and no credit note comes later from the daily task",
+    async (_name, status: PaymentStatus, change) => {
+      const { orderId, saleId } = await invoicedOrder();
+      at(LATER);
+
+      const outcome = await apply(orderId, { status });
+      expect(outcome).toMatchObject({ kind: "sale-updated", change, saleId });
+      await invoicingAfterPayment(db, outcome, deps());
+      await runDailyJobs(db, at(after(LATER, HOUR_MS)), { setup: SETUP, issuer });
+
+      expect(await statusesOf(saleId)).toEqual(["invoice:authorized"]);
+      expect(issuer.authorizeCalls.map((call) => call.kind)).toEqual(["invoice"]);
+    },
+  );
+
+  test("a chargeback that arrives while the invoice is still pending: the invoice goes out later, without a credit note", async () => {
+    const order = await insertTestOrder(db);
+    issuer.unavailable = true;
+    const paid = await apply(order.id);
+    await invoicingAfterPayment(db, paid, deps());
+    const chargedBack = await apply(order.id, { status: "charged_back" });
+    await invoicingAfterPayment(db, chargedBack, deps());
+    expect(await statusesOf(saleIdOf(paid))).toEqual(["invoice:pending"]);
+
+    issuer.unavailable = false;
+    await runDailyJobs(db, at(LATER), { setup: SETUP, issuer });
+    await runDailyJobs(db, at(after(LATER, HOUR_MS)), { setup: SETUP, issuer });
+
+    expect(await statusesOf(saleIdOf(paid))).toEqual(["invoice:authorized"]);
+    expect(issuer.authorizeCalls.map((call) => call.kind)).toEqual(["invoice"]);
   });
 
+  test("the new sale's invoice is written down before the older ones are retried: if that retry is cut, it is already pending", async () => {
+    const older = await pendingInvoiceOfAnotherSale();
+    const order = await insertTestOrder(db);
+    const outcome = await apply(order.id);
+    // El reintento de la factura vieja se queda esperando a ARCA, como si se acabara el tiempo de la función.
+    const gate = deferred();
+    issuer.beforeLastNumber = () => {
+      issuer.beforeLastNumber = null;
+      return gate.promise;
+    };
+
+    const running = invoicingAfterPayment(db, outcome, deps());
+
+    await expect.poll(() => statusesOf(saleIdOf(outcome))).toEqual(["invoice:pending"]);
+    gate.resolve();
+    await running;
+    expect(await statusesOf(older)).toEqual(["invoice:authorized"]);
+    expect(await statusesOf(saleIdOf(outcome))).toEqual(["invoice:authorized"]);
+    expect(issuer.authorizeCalls.map((call) => call.amountArsMinor)).toEqual([3_000_000, ORDER_ARS_MINOR]);
+  });
+});
+
+describe("invoicingAfterPayment: what emits nothing", () => {
   test("the same notice again (no change), a payment that does not match, an unpaid one or an unknown order emit nothing", async () => {
     const { orderId, saleId } = await invoicedOrder();
     const pending = await pendingInvoiceOfAnotherSale();
@@ -429,6 +500,32 @@ describe("ARCA down", () => {
   });
 });
 
+describe("the real issuer is loaded only when invoicing needs it", () => {
+  test("if it does not load, the payment notice does not depend on it, and the new invoice stays pending for a retry", async () => {
+    const order = await insertTestOrder(db);
+    const outcome = await apply(order.id);
+    vi.resetModules();
+    vi.doMock("@/invoicing/issuer", () => {
+      throw new Error("arca-sdk no cargó (clave-secreta-de-prueba)");
+    });
+    try {
+      await expect(import("@/payments/webhook")).resolves.toHaveProperty("handleMercadoPagoWebhook");
+      const fresh = await import("@/invoicing/after-payment");
+      await expect(
+        fresh.invoicingAfterPayment(db, outcome, { setup: LOCAL_SETUP, now: () => new Date() }),
+      ).resolves.toBeUndefined();
+    } finally {
+      vi.doUnmock("@/invoicing/issuer");
+      vi.resetModules();
+    }
+
+    expect(await statusesOf(saleIdOf(outcome))).toEqual(["invoice:pending"]);
+    const lines = logged.mock.calls.flat().map(String).join("\n");
+    expect(lines).toContain("[facturación]");
+    expect(lines).not.toContain("clave-secreta-de-prueba");
+  });
+});
+
 describe("invoicingAfterSaleChange", () => {
   /** Una venta cobrada el 2/11 (de $67.500,00) con su factura electrónica autorizada. */
   async function invoicedSale(): Promise<string> {
@@ -482,6 +579,18 @@ describe("invoicingAfterSaleChange", () => {
 
     expect(await creditNotesOf(db, saleId)).toEqual([]);
     expect(issuer.authorizeCalls).toHaveLength(1);
+  });
+
+  test("a sale refunded by a chargeback that Tallami moves to cancelled emits nothing: that credit note is issued by hand", async () => {
+    const { orderId, saleId } = await invoicedOrder();
+    await apply(orderId, { status: "charged_back" });
+    expect((await saleRow(db, saleId)).status).toBe("refunded");
+    await setStatus(saleId, "cancelled");
+
+    await invoicingAfterSaleChange(db, saleId, "refunded", "cancelled", deps({ now: () => at(LATER) }));
+
+    expect(await creditNotesOf(db, saleId)).toEqual([]);
+    expect(issuer.authorizeCalls.map((call) => call.kind)).toEqual(["invoice"]);
   });
 
   test("going from refunded to cancelled does not emit a second credit note", async () => {

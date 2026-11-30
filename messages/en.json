@@ -436,7 +436,7 @@
     "unused": {
       "subject": "Your {service} is waiting for you",
       "greeting": "Hi, {name}:",
-      "pending": "Your purchase of {service} from {date} hasn't been used yet.",
+      "pending": "Your {service} purchase from {date} hasn't been used yet.",
       "chat": "Write to me in your portal chat and we'll set it up: {url}",
       "refund": "If it's still unused {days} days after the purchase, I'll refund everything you paid.",
       "signature": "Tomás Allami (Tallami)"

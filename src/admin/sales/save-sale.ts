@@ -21,6 +21,7 @@ import {
 import { saleFieldErrors, saleInputSchema } from "@/admin/sales/schema";
 import type { Db } from "@/db/client";
 import { invoicingAfterSaleChange, returnsMoney, type InvoicingDeps } from "@/invoicing/after-payment";
+import { errorName } from "@/lib/error-name";
 
 export type SaveSaleOutcome =
   | { saved: true; id: string }
@@ -38,10 +39,6 @@ const SAVE_FAILED_MESSAGE = "No pudimos guardar la venta. Probá de nuevo en uno
 
 function rejected(state: Partial<SaleFormState>): SaveSaleOutcome {
   return { saved: false, state: { fieldErrors: {}, needsManualRate: false, ...state } };
-}
-
-function errorName(error: unknown): string {
-  return error instanceof Error ? error.name : typeof error;
 }
 
 /**
