@@ -452,6 +452,7 @@ describe("the files of src/app/admin", () => {
         "facturacion/page.tsx",
         "facturacion/actions.ts",
         "facturacion/exportar/route.ts",
+        "facturacion/comprobantes/[id]/route.ts",
         "servicios/page.tsx",
         "ventas/page.tsx",
         "ventas/actions.ts",

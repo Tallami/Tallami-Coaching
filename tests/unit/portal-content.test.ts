@@ -7,6 +7,7 @@ import { MessagesCard } from "@/components/portal/messages-card";
 import { MessageView } from "@/components/portal/message-view";
 import { PortalContent } from "@/components/portal/portal-content";
 import { PortalNotice } from "@/components/portal/portal-notice";
+import { PurchaseCard } from "@/components/portal/purchase-card";
 import { PurchaseList } from "@/components/portal/purchase-list";
 import { SignInButtons } from "@/components/portal/sign-in-buttons";
 import { SignInView } from "@/components/portal/sign-in-view";
@@ -325,6 +326,24 @@ describe("PortalContent with a session", () => {
     expect(html).toContain(es.Portal.purchases.title);
     expect(html).toContain(es.Portal.purchases.empty);
     expect(html).not.toContain("<article");
+  });
+
+  test("a purchase links the invoice and the credit note only when it carries shared vouchers", async () => {
+    const purchase = { id: "44444444-0000-4000-8000-000000000001", item: "vodRecorded", status: "paid", paidOn: "2026-11-13", amountMinor: 6_750_000, currency: "ARS", deliveries: [], replay: { state: "none" } };
+    const voucherLinks = async (vouchers: unknown[]) =>
+      elementsOf(await PurchaseCard({ purchase: { ...purchase, vouchers } as never }))
+        .filter((element) => element.type === "a")
+        .map((element) => ({ href: element.props.href, text: JSON.stringify(element.props.children) }));
+
+    expect(await voucherLinks([])).toEqual([]);
+    const links = await voucherLinks([
+      { id: "a", kind: "invoice", href: "/api/portal/comprobantes/a" },
+      { id: "b", kind: "credit_note", href: "/api/portal/comprobantes/b" },
+    ]);
+
+    expect(links.map((link) => link.href)).toEqual(["/api/portal/comprobantes/a", "/api/portal/comprobantes/b"]);
+    expect(links[0].text).toContain(es.Portal.purchases.voucher.invoice);
+    expect(links[1].text).toContain(es.Portal.purchases.voucher.creditNote);
   });
 
   test("a linked account that opens an invitation link is told its account is already linked, keeps its own purchases and has the token taken off the bar", async () => {

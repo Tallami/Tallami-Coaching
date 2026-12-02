@@ -5,12 +5,13 @@
 //
 // Una sola consulta trae las ventas del alumno con sus entregas (un `left join`); se agrupan acá.
 
-import { asc, desc, eq, sql } from "drizzle-orm";
+import { and, asc, desc, eq, isNotNull, sql } from "drizzle-orm";
 import type { Currency, SaleItem, SaleStatus } from "@/admin/catalog";
 import type { Db } from "../db/client";
-import { deliveries, sales } from "../db/schema";
+import { deliveries, electronicVouchers, sales } from "../db/schema";
 import { isUuid } from "../db/uuid";
 import { replayState, type StudentReplayCodes } from "../payments/replay-codes";
+import type { VoucherKind } from "../invoicing/policy";
 import type { DeliveryKind } from "./deliveries";
 
 export type { StudentReplayCodes };
@@ -30,6 +31,17 @@ export type StudentDelivery = {
   fileHref?: string;
 };
 
+/**
+ * Una factura o nota de crédito que Tallami le compartió al alumno: solo de qué tipo es y dónde se baja. Ni su número,
+ * ni el CAE, ni nada del emisor: eso vive en el PDF.
+ */
+export type StudentVoucher = {
+  id: string;
+  kind: VoucherKind;
+  /** Dónde se baja el PDF (una ruta del portal que verifica sesión, dueño y que esté compartido). */
+  href: string;
+};
+
 /** Una compra tal como la ve el alumno, con sus entregas en el orden en que se cargaron. */
 export type StudentPurchase = {
   id: string;
@@ -41,6 +53,8 @@ export type StudentPurchase = {
   amountMinor: number;
   currency: Currency;
   deliveries: StudentDelivery[];
+  /** Las facturas y notas de crédito autorizadas que Tallami compartió; vacío si no compartió ninguna. */
+  vouchers: StudentVoucher[];
   /** Los códigos de replay del VOD review: lo que se pide, lo que mandó o que ya no se pueden mandar. */
   replay: StudentReplayCodes;
 };
@@ -48,6 +62,11 @@ export type StudentPurchase = {
 /** La dirección donde el alumno dueño abre el PDF de la entrega `deliveryId`. */
 export function studentFileHref(deliveryId: string): string {
   return `/api/portal/files/${deliveryId}`;
+}
+
+/** La dirección donde el alumno dueño baja el PDF del comprobante `voucherId`, si Tallami se lo compartió. */
+export function studentVoucherHref(voucherId: string): string {
+  return `/api/portal/comprobantes/${voucherId}`;
 }
 
 /**
@@ -154,6 +173,7 @@ export async function listStudentPurchases(
         amountMinor: row.amountMinor,
         currency: row.currency as Currency,
         deliveries: [],
+        vouchers: [],
         replay: { state: "none" },
       };
       purchases.set(row.saleId, purchase);
@@ -162,9 +182,39 @@ export async function listStudentPurchases(
     const delivery = toStudentDelivery(row);
     if (delivery) purchase.deliveries.push(delivery);
   }
+  await addSharedVouchers(db, customerId, purchases);
   // Los códigos dependen de cuántas entregas tiene la venta: se resuelven con todas ya agrupadas.
   return [...purchases.values()].map((purchase) => {
     const row = replayRows.get(purchase.id) as PurchaseRow;
     return { ...purchase, replay: replayState(row, purchase.deliveries.length, now) };
   });
+}
+
+/**
+ * Agrega a cada compra sus comprobantes compartidos: solo los autorizados con `sharedAt`, de ventas de este
+ * alumno. Un comprobante sin compartir no figura ni en un dato de la compra.
+ */
+async function addSharedVouchers(db: Db, customerId: string, purchases: Map<string, StudentPurchase>): Promise<void> {
+  if (purchases.size === 0) return;
+  const rows = await db
+    .select({ id: electronicVouchers.id, saleId: electronicVouchers.saleId, kind: electronicVouchers.kind })
+    .from(electronicVouchers)
+    .innerJoin(sales, eq(sales.id, electronicVouchers.saleId))
+    .where(
+      and(
+        eq(sales.customerId, customerId),
+        eq(electronicVouchers.status, "authorized"),
+        isNotNull(electronicVouchers.sharedAt),
+      ),
+    )
+    // La factura primero y después sus notas de crédito, de la más vieja a la más nueva.
+    .orderBy(
+      sql`case when ${electronicVouchers.kind} = 'invoice' then 0 else 1 end`,
+      asc(electronicVouchers.issuedOn),
+      asc(electronicVouchers.createdAt),
+      asc(electronicVouchers.id),
+    );
+  for (const { id, saleId, kind } of rows) {
+    purchases.get(saleId)?.vouchers.push({ id, kind, href: studentVoucherHref(id) });
+  }
 }

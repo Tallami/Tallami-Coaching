@@ -235,7 +235,12 @@
       "title": "Your purchases",
       "empty": "You don't have any purchases on your account yet.",
       "paidOn": "Paid on {date}",
-      "unpaid": "Awaiting payment"
+      "unpaid": "Awaiting payment",
+      "voucher": {
+        "invoice": "Invoice",
+        "creditNote": "Credit note",
+        "opensInNewTab": "(PDF, opens in a new tab)"
+      }
     },
     "items": {
       "vodRecorded": "3-game VOD review",

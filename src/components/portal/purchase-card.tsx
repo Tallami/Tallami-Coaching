@@ -2,6 +2,7 @@ import { getLocale, getTranslations } from "next-intl/server";
 import type { SaleStatus } from "@/admin/catalog";
 import { formatPortalDay, formatPortalMoney } from "@/portal/format";
 import type { StudentPurchase } from "@/portal/purchases";
+import { Button } from "@/components/ui/button";
 import { DeliveryCard } from "./delivery-card";
 import { ReplayCodesBlock } from "./replay-codes-block";
 
@@ -67,6 +68,20 @@ export async function PurchaseCard({ purchase }: { purchase: StudentPurchase }) 
           ))}
         </ul>
       )}
+      {purchase.vouchers.length > 0 ? (
+        <ul role="list" className="m-0 mt-6 flex list-none flex-wrap gap-3 p-0">
+          {purchase.vouchers.map((voucher) => (
+            <li key={voucher.id}>
+              <Button asChild variant="ink-outline" size="sm" className="h-auto max-w-full py-2">
+                <a href={voucher.href} target="_blank" rel="noopener noreferrer">
+                  {voucher.kind === "invoice" ? t("purchases.voucher.invoice") : t("purchases.voucher.creditNote")}
+                  <span className="sr-only"> {t("purchases.voucher.opensInNewTab")}</span>
+                </a>
+              </Button>
+            </li>
+          ))}
+        </ul>
+      ) : null}
     </article>
   );
 }

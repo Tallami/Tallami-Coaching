@@ -235,7 +235,12 @@
       "title": "Tus compras",
       "empty": "Todavía no tenés compras en tu cuenta.",
       "paidOn": "Cobro: {date}",
-      "unpaid": "Pendiente de pago"
+      "unpaid": "Pendiente de pago",
+      "voucher": {
+        "invoice": "Factura",
+        "creditNote": "Nota de crédito",
+        "opensInNewTab": "(PDF, se abre en una pestaña nueva)"
+      }
     },
     "items": {
       "vodRecorded": "VOD review de 3 partidas",

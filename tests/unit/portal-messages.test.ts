@@ -58,6 +58,7 @@ const SAME_IN_PORTUGUESE = new Set([
   "signIn.providersLabel",
   "status.cancelled",
   "status.refunded",
+  "purchases.voucher.creditNote",
 ]);
 
 describe("Portal messages", () => {

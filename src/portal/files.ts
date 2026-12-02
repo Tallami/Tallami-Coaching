@@ -69,11 +69,11 @@ export function isPdf(bytes: Uint8Array): boolean {
  * y con `nosniff` para que nunca se lea como otra cosa. Las dos rutas que lo sirven (la del
  * portal y la del panel) usan esta, así sus encabezados no se separan.
  */
-export function pdfResponse(file: StoredFile): Response {
+export function pdfResponse(file: StoredFile, fileName: string = "entrega.pdf"): Response {
   return new Response(new Uint8Array(file.bytes), {
     headers: {
       "Content-Type": "application/pdf",
-      "Content-Disposition": 'inline; filename="entrega.pdf"',
+      "Content-Disposition": `inline; filename="${fileName}"`,
       "Cache-Control": "private, no-store",
       "X-Content-Type-Options": "nosniff",
     },

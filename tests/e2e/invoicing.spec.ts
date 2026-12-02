@@ -327,3 +327,28 @@ test("the daily task is closed without its secret: whoever asks for it without t
     expect(await response.text()).not.toContain(CRON_TEST_SECRET);
   }
 });
+
+test("the invoice is issued but the student's portal says nothing of it: no link, no word, and the download answers 404", async ({
+  page,
+  browser,
+}) => {
+  const { saleId } = await buyVodReview(page);
+  const panel = await openPanel(browser);
+  try {
+    const number = await invoiceNumberOf(panel.page, page.request, saleId);
+    expect(await invoicesNumbered(page.request, number)).toHaveLength(1);
+
+    await page.goto("/es/portal");
+    const main = page.getByRole("main");
+    await expect(main.getByRole("article")).toHaveCount(1);
+    await expect(main).not.toContainText(INVOICE_WORDS);
+    await expect(main.locator('a[href*="comprobantes"]')).toHaveCount(0);
+
+    // Un id cualquiera: el alumno no aprende nada, ni siquiera si existe.
+    const guess = await page.request.get("/api/portal/comprobantes/00000000-0000-4000-8000-000000000000");
+    expect(guess.status()).toBe(404);
+    expect(await guess.text()).toBe("");
+  } finally {
+    await panel.context.close();
+  }
+});

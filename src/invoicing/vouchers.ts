@@ -51,6 +51,10 @@ export type VoucherRow = {
   associatedVoucherId: string | null;
   environment: ArcaEnvironment;
   pointOfSale: number;
+  /** El período facturado y el vencimiento del pago, días "AAAA-MM-DD". */
+  serviceFrom: string;
+  serviceTo: string;
+  paymentDue: string;
 };
 
 /** Cuántos pendientes intenta `retryPendingVouchers` por vez: una corrida tiene que terminar. */
@@ -73,7 +77,7 @@ function errorName(error: unknown): string {
   return error instanceof Error ? error.name : typeof error;
 }
 
-function toVoucherRow(row: Voucher): VoucherRow {
+export function toVoucherRow(row: Voucher): VoucherRow {
   return {
     id: row.id,
     saleId: row.saleId,
@@ -90,6 +94,9 @@ function toVoucherRow(row: Voucher): VoucherRow {
     associatedVoucherId: row.associatedVoucherId,
     environment: row.environment,
     pointOfSale: row.pointOfSale,
+    serviceFrom: row.serviceFrom,
+    serviceTo: row.serviceTo,
+    paymentDue: row.paymentDue,
   };
 }
 

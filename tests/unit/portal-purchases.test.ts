@@ -1,9 +1,9 @@
 import { sql } from "drizzle-orm";
 import { beforeAll, beforeEach, describe, expect, test } from "vitest";
 import type { Db } from "@/db/client";
-import { customers, deliveries, deliveryFiles, sales } from "@/db/schema";
+import { customers, deliveries, deliveryFiles, electronicVouchers, sales } from "@/db/schema";
 import { addLinkDelivery, addPdfDelivery, addYoutubeDelivery } from "@/portal/deliveries";
-import { listStudentPurchases, studentFileHref } from "@/portal/purchases";
+import { listStudentPurchases, studentFileHref, studentVoucherHref } from "@/portal/purchases";
 import { createTestDb } from "../helpers/db";
 import { insertTestCustomer, insertTestSale } from "../helpers/portal";
 
@@ -25,7 +25,7 @@ const INTERNAL = {
   source: "manual",
 } as const;
 
-const PURCHASE_KEYS = ["amountMinor", "currency", "deliveries", "id", "item", "paidOn", "replay", "status"];
+const PURCHASE_KEYS = ["amountMinor", "currency", "deliveries", "id", "item", "paidOn", "replay", "status", "vouchers"];
 const YOUTUBE_KEYS = ["createdAt", "id", "kind", "title", "youtubeVideoId"];
 const PDF_KEYS = ["createdAt", "fileHref", "id", "kind", "title"];
 const LINK_KEYS = ["createdAt", "id", "kind", "title", "url"];
@@ -49,6 +49,7 @@ beforeAll(async () => {
 });
 
 beforeEach(async () => {
+  await db.delete(electronicVouchers);
   await db.delete(deliveries);
   await db.delete(deliveryFiles);
   await db.delete(sales);
@@ -131,6 +132,7 @@ describe("listStudentPurchases", () => {
       amountMinor: 15_050,
       currency: "BRL",
       deliveries: [],
+      vouchers: [],
       replay: { state: "none" },
     });
   });
@@ -312,5 +314,94 @@ describe("listStudentPurchases", () => {
 
     expect(JSON.stringify(forBeto)).not.toContain("Plan secreto de Ana");
     expect(forBeto[0].deliveries.map((delivery) => delivery.title)).toEqual(["Guía de Beto"]);
+  });
+});
+
+describe("the vouchers of a purchase", () => {
+  async function voucher(saleId: string, overrides: Partial<typeof electronicVouchers.$inferInsert> = {}): Promise<string> {
+    const kind = overrides.kind ?? "invoice";
+    const [row] = await db
+      .insert(electronicVouchers)
+      .values({
+        saleId,
+        kind,
+        voucherType: kind === "invoice" ? 11 : 13,
+        environment: "produccion",
+        pointOfSale: 5,
+        number: kind === "invoice" ? 1 : 2,
+        issuedOn: "2026-10-13",
+        amountArsMinor: 6_000_000,
+        serviceFrom: "2026-10-13",
+        serviceTo: "2026-10-13",
+        paymentDue: "2026-10-13",
+        cae: "76123456789012",
+        caeDueOn: "2026-10-23",
+        status: "authorized",
+        ...overrides,
+      })
+      .returning({ id: electronicVouchers.id });
+    return row.id;
+  }
+
+  test("a purchase shows none by default: an issued invoice that was not shared is invisible", async () => {
+    const customerId = await insertTestCustomer(db);
+    const saleId = await insertTestSale(db, customerId);
+    await voucher(saleId);
+
+    const [purchase] = await listStudentPurchases(db, customerId);
+
+    expect(purchase.vouchers).toEqual([]);
+    expect(JSON.stringify(purchase)).not.toContain("comprobantes");
+  });
+
+  test("shows the invoice and the credit note that Tallami shared, each with its download address", async () => {
+    const customerId = await insertTestCustomer(db);
+    const saleId = await insertTestSale(db, customerId);
+    const sharedAt = new Date("2026-10-14T10:00:00.000Z");
+    const invoice = await voucher(saleId, { sharedAt });
+    const note = await voucher(saleId, { kind: "credit_note", associatedVoucherId: invoice, sharedAt });
+
+    const [purchase] = await listStudentPurchases(db, customerId);
+
+    expect(purchase.vouchers).toEqual([
+      { id: invoice, kind: "invoice", href: studentVoucherHref(invoice) },
+      { id: note, kind: "credit_note", href: studentVoucherHref(note) },
+    ]);
+    expect(studentVoucherHref(invoice)).toBe(`/api/portal/comprobantes/${invoice}`);
+  });
+
+  test("shows only what was shared, and only what ARCA authorized", async () => {
+    const customerId = await insertTestCustomer(db);
+    const saleId = await insertTestSale(db, customerId);
+    const sharedAt = new Date("2026-10-14T10:00:00.000Z");
+    const invoice = await voucher(saleId, { sharedAt });
+    await voucher(saleId, { kind: "credit_note", associatedVoucherId: invoice });
+    await voucher(saleId, {
+      kind: "credit_note",
+      associatedVoucherId: invoice,
+      status: "pending",
+      number: null,
+      cae: null,
+      caeDueOn: null,
+      sharedAt,
+    });
+
+    const [purchase] = await listStudentPurchases(db, customerId);
+
+    expect(purchase.vouchers.map((item) => item.id)).toEqual([invoice]);
+  });
+
+  test("never shows the vouchers of another student's sale", async () => {
+    const ana = await insertTestCustomer(db, "Ana");
+    const beto = await insertTestCustomer(db, "Beto");
+    const anaSale = await insertTestSale(db, ana);
+    const betoSale = await insertTestSale(db, beto);
+    const sharedAt = new Date("2026-10-14T10:00:00.000Z");
+    await voucher(anaSale, { sharedAt });
+
+    const [purchase] = await listStudentPurchases(db, beto);
+
+    expect(purchase.id).toBe(betoSale);
+    expect(purchase.vouchers).toEqual([]);
   });
 });
