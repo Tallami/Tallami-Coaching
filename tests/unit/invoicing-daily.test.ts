@@ -41,14 +41,14 @@ import pt from "../../messages/pt.json";
 //
 // Dos "hoy": para las compras sin usar, el 1 de junio de 2027 (hay compras de más de 150 días desde
 // `UNUSED_POLICY_FROM`), que se pasa como el "ahora" del negocio sin tocar el reloj; para lo que se emite, el 20
-// de noviembre de 2026, con el reloj ahí porque el ARCA en memoria mira las fechas contra él. El reloj nunca va
-// adelante del real: ver `at` en `tests/helpers/invoicing.ts`.
+// de noviembre de 2026, porque el ARCA en memoria mira las fechas contra el reloj. El reloj está ahí en todos los
+// tests, desde antes de abrir la base: ver `at` en `tests/helpers/invoicing.ts`.
 
 const TODAY = "2027-06-01";
 const NOW = new Date(`${TODAY}T09:00:00.000-03:00`);
 /** El día siguiente, a la misma hora: la próxima corrida. */
 const TOMORROW = new Date(`${addDays(TODAY, 1)}T09:00:00.000-03:00`);
-/** El "hoy" de lo que se emite, un día que ya pasó. */
+/** El "hoy" de lo que se emite, un día que ya pasó: el del reloj de estos tests. */
 const ISSUE_TODAY = "2026-11-20";
 const ISSUE_NOW = new Date(`${ISSUE_TODAY}T10:00:00.000-03:00`);
 const SETUP: InvoicingSetup = { on: true, config: TEST_PRODUCTION_CONFIG };
@@ -63,6 +63,8 @@ let db: Db;
 let issuer: MemoryIssuer;
 
 beforeEach(async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  at(ISSUE_NOW);
   db = await createTestDb();
   issuer = new MemoryIssuer();
   vi.stubEnv("RESEND_API_KEY", "re_clave_de_prueba");
@@ -285,12 +287,6 @@ function saleIdOf(outcome: ApplyOutcome): string {
 }
 
 describe("runDailyJobs: the pending vouchers", () => {
-  // El ARCA en memoria mira las fechas contra su "hoy", el del reloj.
-  beforeEach(() => {
-    vi.useFakeTimers({ toFake: ["Date"] });
-    at(ISSUE_NOW);
-  });
-
   test("retries the pending vouchers and counts what got authorized", async () => {
     const saleId = await pendingInvoice();
 
@@ -345,11 +341,6 @@ describe("runDailyJobs: the pending vouchers", () => {
 });
 
 describe("runDailyJobs: web sales left without an invoice", () => {
-  beforeEach(() => {
-    vi.useFakeTimers({ toFake: ["Date"] });
-    at(ISSUE_NOW);
-  });
-
   test("invoices the Mercado Pago sales paid in the last 10 days that have no invoice yet, the oldest first", async () => {
     const tenDaysAgo = await webPurchase({ sale: { paidOn: addDays(ISSUE_TODAY, -10) } });
     const today = await webPurchase({ sale: { paidOn: ISSUE_TODAY, amountMinor: 9_000_000, amountArsMinor: 9_000_000 } });

@@ -10,6 +10,7 @@
 import { randomUUID } from "node:crypto";
 import type { PGlite } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
+import { vi } from "vitest";
 import type { Db } from "@/db/client";
 import { openPglite } from "@/db/pglite";
 import * as schema from "@/db/schema";
@@ -29,7 +30,24 @@ function template(): Promise<PGlite> {
   return migratedTemplate;
 }
 
+/**
+ * Lo más adelante que anduvo el reloj con una base de este archivo de tests abierta: `null` sin ninguna, e
+ * `Infinity` si alguna se abrió con el reloj de verdad, que sigue avanzando (contra una fecha fija queda cada día
+ * más lejos). Lo mira `at` (`./invoicing`), que no deja volver el reloj semanas atrás de ahí.
+ */
+let furthestClock: number | null = null;
+
+export function furthestDbClock(): number | null {
+  return furthestClock;
+}
+
+/** Anota que hay una base abierta con el reloj en `clock`. */
+export function noteDbClock(clock: number): void {
+  furthestClock = Math.max(furthestClock ?? clock, clock);
+}
+
 export async function createTestDb(): Promise<Db> {
+  noteDbClock(vi.getMockedSystemTime()?.getTime() ?? Number.POSITIVE_INFINITY);
   const copy = (await (await template()).clone()) as PGlite;
   return drizzle({ client: copy, schema });
 }

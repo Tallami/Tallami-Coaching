@@ -20,6 +20,7 @@ import {
   type VoucherKind,
   type VoucherRequest,
 } from "@/invoicing/issuer";
+import { furthestDbClock, noteDbClock } from "./db";
 import { insertTestCustomer, insertTestSale } from "./portal";
 
 /** Un bloque PEM con su encabezado, armado acá para que el texto completo no figure en el código. */
@@ -93,29 +94,41 @@ export async function insertCollectedSale(
 }
 
 /**
- * Lo más adelante del reloj real que puede ir el de los tests. PGlite (Postgres en WebAssembly) lee la hora con
- * `Date.now()`, que el reloj fingido cambia, y arma sus alarmas internas con `setTimeout`: una alarma pedida con el
- * reloj meses adelante y recalculada con el de verdad dura meses, Node no acepta más de 24,8 días, la deja en 1 ms
- * y avisa (`TimeoutOverflowWarning`), una y otra vez mientras siga abierta esa base.
+ * Lo más que puede volver atrás el reloj de los tests con una base abierta. PGlite (Postgres en WebAssembly) lee la
+ * hora con `Date.now()`, que el reloj fingido cambia, y arma sus alarmas internas con `setTimeout`: una alarma pedida
+ * con un reloj y recalculada con otro, semanas más atrás, dura esas semanas; Node no acepta más de 24,8 días, la deja
+ * en 1 ms y avisa (`TimeoutOverflowWarning`), una y otra vez mientras siga abierta esa base. Adelantar no molesta.
  */
-const MAX_CLOCK_AHEAD_MS = 20 * 24 * 60 * 60 * 1000;
+const MAX_CLOCK_BACK_MS = 20 * 24 * 60 * 60 * 1000;
 
 /**
  * Mueve el reloj a `instant` y lo devuelve, para usarlo también como el "ahora" del negocio: el turno y los
  * intentos van con el reloj de verdad, las fechas con el `now` que se pasa, y en producción son el mismo.
- * Pide `vi.useFakeTimers({ toFake: ["Date"] })` en el test (PGlite sigue andando: solo se finge `Date`). Nunca va
- * semanas adelante del reloj real (ver `MAX_CLOCK_AHEAD_MS`): para un "hoy" del futuro, el test pasa el `now` del
- * negocio sin mover el reloj.
+ * Pide `vi.useFakeTimers({ toFake: ["Date"] })` en el test (PGlite sigue andando: solo se finge `Date`), y la primera
+ * vez va antes de `createTestDb()`. No deja que el reloj vuelva atrás semanas (ver `MAX_CLOCK_BACK_MS`): ni al real al
+ * terminar el test, por haberse adelantado, ni a un día lejano con una base ya abierta. Para un "hoy" del futuro, el
+ * test pasa el `now` del negocio sin mover el reloj.
  */
 export function at(instant: Date): Date {
   // El reloj real, aunque `Date` esté fingido: `performance` no se finge.
   const real = performance.timeOrigin + performance.now();
-  if (instant.getTime() - real > MAX_CLOCK_AHEAD_MS) {
+  if (instant.getTime() - real > MAX_CLOCK_BACK_MS) {
     throw new Error(
       "El reloj de los tests no puede ir semanas adelante del real: PGlite arma sus alarmas con esa hora y, al " +
         "volver al reloj de verdad, Node avisa TimeoutOverflowWarning. Usá un día que ya pasó, o pasá el `now` " +
         "del negocio sin mover el reloj.",
     );
+  }
+  const furthest = furthestDbClock();
+  if (furthest !== null) {
+    if (furthest - instant.getTime() > MAX_CLOCK_BACK_MS) {
+      throw new Error(
+        "El reloj de los tests no puede volver semanas atrás con una base abierta (una abierta con el reloj de verdad " +
+          "queda cada día más lejos): PGlite recalcula sus alarmas con esa hora y Node avisa TimeoutOverflowWarning. " +
+          "Fingí `Date` y llamá a `at` antes de `createTestDb()`, y quedate a pocos días de ahí.",
+      );
+    }
+    noteDbClock(instant.getTime());
   }
   vi.setSystemTime(instant);
   return instant;

@@ -244,10 +244,15 @@ describe("invoicingAfterPayment: every collected sale gets its invoice", () => {
       expect(outcome).toMatchObject({ kind: "sale-updated", change });
 
       await invoicingAfterPayment(db, outcome, deps());
+
+      // Con el aviso solo: la tarea diaria también factura las ventas a las que les falta la factura.
+      expect(await statusesOf(saleIdOf(outcome))).toEqual(["invoice:authorized"]);
+      expect(await saleRow(db, saleIdOf(outcome))).toMatchObject({ invoiceStatus: "issued", invoiceType: "C" });
+      expect(issuer.authorizeCalls.map((call) => call.kind)).toEqual(["invoice"]);
+
       await runDailyJobs(db, at(LATER), { setup: SETUP, issuer });
 
       expect(await statusesOf(saleIdOf(outcome))).toEqual(["invoice:authorized"]);
-      expect(await saleRow(db, saleIdOf(outcome))).toMatchObject({ invoiceStatus: "issued", invoiceType: "C" });
       expect(issuer.authorizeCalls.map((call) => call.kind)).toEqual(["invoice"]);
     },
   );
@@ -442,6 +447,8 @@ describe("one sale, one invoice", () => {
     );
 
     await Promise.all(outcomes.map((outcome) => invoicingAfterPayment(db, outcome, deps())));
+    // Cada aviso ya anotó la suya: la tarea diaria no es la que las crea.
+    for (const outcome of outcomes) expect(await vouchersOf(db, saleIdOf(outcome))).toHaveLength(1);
     await runDailyJobs(db, at(LATER), { setup: SETUP, issuer });
 
     const numbers = [];
