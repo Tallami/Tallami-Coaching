@@ -27,6 +27,8 @@ export interface UninvoicedRowView {
   usd: string;
   arsMinor: number;
   usdMinor: number;
+  /** El panel le puede emitir la Factura C: la facturación automática está encendida y el alumno es de Argentina o no tiene país. */
+  canIssue: boolean;
 }
 
 export interface UninvoicedGroupView {
@@ -39,7 +41,13 @@ export interface UninvoicedGroupView {
   rows: UninvoicedRowView[];
 }
 
-export function toGroupViews(groups: readonly UninvoicedGroup[]): UninvoicedGroupView[] {
+/** ¿Es de un alumno de Argentina o sin país? A esas ventas el panel les emite la Factura C; a las del exterior no. */
+function isLocalCustomer(country: string | null): boolean {
+  return country === null || country === "AR";
+}
+
+/** `issuing`: la facturación automática está encendida, así que las ventas de alumnos locales se pueden emitir desde el panel. */
+export function toGroupViews(groups: readonly UninvoicedGroup[], issuing: boolean = false): UninvoicedGroupView[] {
   return groups.map((group) => ({
     month: group.month,
     label: monthLabels(group.month).long,
@@ -60,6 +68,7 @@ export function toGroupViews(groups: readonly UninvoicedGroup[]): UninvoicedGrou
       usd: formatMoney(sale.amountUsdMinor, "USD"),
       arsMinor: sale.amountArsMinor,
       usdMinor: sale.amountUsdMinor,
+      canIssue: issuing && isLocalCustomer(sale.customerCountry),
     })),
   }));
 }

@@ -200,8 +200,24 @@ async function createSale(
 }
 
 /** La marca de un reembolso parcial en las notas de la venta: encontrarla evita repetir la línea. */
+export function partialRefundMarkFor(provider: Provider, providerPaymentId: string): string {
+  return `Reembolso parcial en ${PAYMENT_LABELS[provider]} (pago ${providerPaymentId})`;
+}
+
 function partialRefundMark({ provider, payment }: Application): string {
-  return `Reembolso parcial en ${PAYMENT_LABELS[provider]} (pago ${payment.providerPaymentId})`;
+  return partialRefundMarkFor(provider, payment.providerPaymentId);
+}
+
+/**
+ * ¿Las notas de la venta dicen que el pago de `order` tuvo un reembolso parcial? El monto no se guarda en ningún
+ * lado: esta marca es lo único que lo avisa (la usa el panel de Facturación para ofrecer la nota de crédito).
+ */
+export function hasPartialRefundNote(
+  notes: string | null,
+  order: { provider: string; providerPaymentId: string | null },
+): boolean {
+  if (!notes || order.providerPaymentId === null || order.provider !== "mercadopago") return false;
+  return notes.includes(partialRefundMarkFor(order.provider, order.providerPaymentId));
 }
 
 function partialRefundLine(application: Application): string {

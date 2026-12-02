@@ -12,6 +12,7 @@ import {
 } from "react";
 import { INITIAL_INVOICING_FORM_STATE, type InvoicingAction } from "@/admin/billing/form-state";
 import { MAX_INVOICE_NUMBER_LENGTH } from "@/admin/billing/limits";
+import { IssueInvoiceButton } from "@/admin/billing/review-actions";
 import type { UninvoicedGroupView, UninvoicedRowView } from "@/admin/billing/uninvoiced-views";
 import { INVOICE_TYPES } from "@/admin/catalog";
 import { sumMinor } from "@/admin/metrics/math";
@@ -51,6 +52,11 @@ interface UninvoicedListProps {
    * siguiente marcado falla, deja de mostrarse, porque ya no es lo último que pasó.
    */
   savedNotice?: string;
+  /**
+   * La facturación automática está encendida: las ventas de alumnos de Argentina (o sin país) tienen su botón
+   * "Emitir factura C". Pide estar dentro de un `FeedbackProvider`.
+   */
+  issuing?: boolean;
 }
 
 /**
@@ -104,14 +110,25 @@ function Tick({ label, checked, indeterminate = false, onChange, name, value, cl
 
 const numberCell = "text-right whitespace-nowrap tabular-nums";
 
+/** La Factura C de una venta: el botón, o por qué no hay (las del exterior llevan Factura E, hecha en ARCA). */
+function IssueCell({ row }: { row: UninvoicedRowView }) {
+  return row.canIssue ? (
+    <IssueInvoiceButton saleId={row.id} subject={`${row.customerName}, ${row.item}, cobrada el ${row.paidOn}`} />
+  ) : (
+    <span className="text-[0.875rem] text-ink-2">Factura E: hacela en ARCA y anotala abajo.</span>
+  );
+}
+
 function SaleRowView({
   row,
   checked,
   onToggle,
+  issuing,
 }: {
   row: UninvoicedRowView;
   checked: boolean;
   onToggle: () => void;
+  issuing: boolean;
 }) {
   return (
     <TableRow className={cn(checked && "bg-gold/20")}>
@@ -147,6 +164,12 @@ function SaleRowView({
             </div>
           ) : null}
           <PhoneSummary service={row.item} amount={row.charged} />
+          {/* En el celular la columna de la factura queda lejos, a la derecha: el botón va con el alumno. */}
+          {issuing ? (
+            <div className="mt-2 hidden narrow:block">
+              <IssueCell row={row} />
+            </div>
+          ) : null}
         </div>
       </TableCell>
       <TableCell>
@@ -158,6 +181,11 @@ function SaleRowView({
       <TableCell className={cn(numberCell, "font-bold")}>{row.charged}</TableCell>
       <TableCell className={numberCell}>{row.ars}</TableCell>
       <TableCell className={numberCell}>{row.usd}</TableCell>
+      {issuing ? (
+        <TableCell className="max-w-[12rem] narrow:hidden">
+          <IssueCell row={row} />
+        </TableCell>
+      ) : null}
     </TableRow>
   );
 }
@@ -183,7 +211,7 @@ function selectionSummary(rows: readonly UninvoicedRowView[]): string {
  * lista. Al marcar, la acción redirige y la página trae la lista nueva (la
  * página pasa un `key` nuevo para que esta lista vuelva a armarse vacía).
  */
-export function UninvoicedList({ groups, today, action, savedNotice }: UninvoicedListProps) {
+export function UninvoicedList({ groups, today, action, savedNotice, issuing = false }: UninvoicedListProps) {
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const [values, setValues] = useState({ type: "", number: "", issuedOn: today });
   const [state, dispatch, isSaving] = useActionState(action, INITIAL_INVOICING_FORM_STATE);
@@ -298,7 +326,7 @@ export function UninvoicedList({ groups, today, action, savedNotice }: Uninvoice
 
       <div className="border-2 border-ink bg-white">
         <Table
-          className="min-w-[56rem]"
+          className={issuing ? "min-w-[68rem] narrow:min-w-[56rem]" : "min-w-[56rem]"}
           containerProps={{ role: "region", "aria-label": "Ventas sin facturar", tabIndex: 0 }}
         >
           <TableHeader>
@@ -318,6 +346,7 @@ export function UninvoicedList({ groups, today, action, savedNotice }: Uninvoice
               <TableHead className="text-right">Cobrado</TableHead>
               <TableHead className="text-right">En pesos</TableHead>
               <TableHead className="text-right">En dólares</TableHead>
+              {issuing ? <TableHead className="narrow:hidden">Factura C</TableHead> : null}
             </TableRow>
           </TableHeader>
           {groups.map((group) => {
@@ -346,6 +375,7 @@ export function UninvoicedList({ groups, today, action, savedNotice }: Uninvoice
                   <TableCell className="py-2.5" />
                   <TableCell className={cn(numberCell, "py-2.5 font-bold")}>{group.ars}</TableCell>
                   <TableCell className={cn(numberCell, "py-2.5 font-bold")}>{group.usd}</TableCell>
+                  {issuing ? <TableCell className="py-2.5 narrow:hidden" /> : null}
                 </TableRow>
                 {group.rows.map((row) => (
                   <SaleRowView
@@ -353,6 +383,7 @@ export function UninvoicedList({ groups, today, action, savedNotice }: Uninvoice
                     row={row}
                     checked={selected.has(row.id)}
                     onToggle={() => select([row.id], !selected.has(row.id))}
+                    issuing={issuing}
                   />
                 ))}
               </TableBody>

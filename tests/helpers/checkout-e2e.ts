@@ -155,8 +155,14 @@ export async function emailsOf(request: APIRequestContext, student: string): Pro
 }
 
 /** Lo que Mercado Pago cuenta de un pago: cambia su estado y manda el aviso firmado. Devuelve cómo le contestó el sitio. */
-export async function changePayment(request: APIRequestContext, paymentId: string, status: string): Promise<number> {
-  const response = await request.post(`${MOCK_MERCADOPAGO_URL}/test/payments/${paymentId}`, { data: { status } });
+export async function changePayment(
+  request: APIRequestContext,
+  paymentId: string,
+  status: string,
+  statusDetail?: string,
+): Promise<number> {
+  const data = statusDetail === undefined ? { status } : { status, status_detail: statusDetail };
+  const response = await request.post(`${MOCK_MERCADOPAGO_URL}/test/payments/${paymentId}`, { data });
   expect(response.ok()).toBe(true);
   return ((await response.json()) as { noticeStatus: number }).noticeStatus;
 }

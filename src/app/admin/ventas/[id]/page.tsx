@@ -1,7 +1,9 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { requireAdmin } from "@/admin/auth/require-admin";
+import { currentEnvironment } from "@/admin/billing/environment";
 import { InvoicePanel } from "@/admin/billing/invoice-panel";
+import { electronicInvoiceState } from "@/admin/billing/review-data";
 import { invoiceUndoNotice } from "@/admin/billing/saved-notice";
 import { todayInArgentina } from "@/admin/dates";
 import { ADMIN_ROUTES } from "@/admin/routes";
@@ -68,6 +70,7 @@ export default async function EditSalePage(props: PageProps<"/admin/ventas/[id]"
         sale={sale}
         undoAction={markInvoicePendingAction.bind(null, sale.id)}
         today={todayInArgentina()}
+        electronic={await electronicInvoiceState(db, sale.id, currentEnvironment())}
       />
       <ReplayCodesCard sale={sale} />
       <DeliveriesCard saleId={sale.id} deliveries={deliveryRows} />

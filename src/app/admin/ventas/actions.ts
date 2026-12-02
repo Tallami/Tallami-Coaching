@@ -4,7 +4,9 @@ import { redirect } from "next/navigation";
 import { after } from "next/server";
 import { z } from "zod";
 import { requireAdmin } from "@/admin/auth/require-admin";
+import { currentEnvironment } from "@/admin/billing/environment";
 import {
+  ElectronicInvoiceError,
   InvoiceNotAllowedError,
   InvoiceNotCollectedError,
   markInvoicePending,
@@ -60,6 +62,15 @@ export async function searchCustomersAction(query: string): Promise<CustomerOpti
   return searchCustomers(await getDb(), text.data);
 }
 
+/** Qué dice el aviso de la ficha cuando no se pudo volver a pendiente. */
+function undoRefusal(error: InvoiceNotAllowedError): InvoiceUndoOutcome {
+  if (error instanceof ElectronicInvoiceError) {
+    return error.state === "authorized" ? "electronic-authorized" : "electronic-pending";
+  }
+  // La venta tiene factura pero no está cobrada ni entregada: el aviso dice por qué.
+  return error instanceof InvoiceNotCollectedError ? "not-collected" : "refused";
+}
+
 /**
  * Devuelve la factura de la venta `saleId` a pendiente: el deshacer de marcarla
  * como facturada o como "no requiere factura" (se pasa con `.bind(null, id)`).
@@ -72,11 +83,10 @@ export async function markInvoicePendingAction(saleId: string): Promise<void> {
 
   let outcome: InvoiceUndoOutcome = "done";
   try {
-    await markInvoicePending(await getDb(), saleId);
+    await markInvoicePending(await getDb(), saleId, currentEnvironment());
   } catch (error) {
     if (!(error instanceof InvoiceNotAllowedError)) throw error;
-    // La venta tiene factura pero no está cobrada ni entregada: el aviso dice por qué.
-    outcome = error instanceof InvoiceNotCollectedError ? "not-collected" : "refused";
+    outcome = undoRefusal(error);
   }
   // `redirect` interrumpe tirando un error: va fuera del `try`.
   redirect(invoiceUndoPath(saleId, outcome));

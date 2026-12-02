@@ -1,0 +1,175 @@
+// Lo que muestran las secciones de comprobantes de Facturación (estado, "Para revisar" y comprobantes emitidos),
+// con los textos ya escritos: la página lee de la base con `loadInvoicingView` y los componentes solo dibujan.
+// Todo lo que cruza hacia el navegador son textos, números y booleanos: nada de la configuración (ni el CUIT, ni
+// el certificado) sale de acá. Del estado solo se ve el ambiente y el punto de venta.
+
+import { ITEM_LABELS } from "@/admin/catalog";
+import { formatDay, todayInArgentina } from "@/admin/dates";
+import type { Db } from "@/db/client";
+import type { InvoicingSetup } from "@/invoicing/config";
+import type { ArcaEnvironment, VoucherKind } from "@/invoicing/policy";
+import { listUnusedPurchases, UNUSED_REFUND_DAYS } from "@/invoicing/unused";
+import { formatMoney } from "@/lib/money";
+import { listIssuableSaleIds } from "./invoicing";
+import {
+  formatVoucherNumber,
+  listCreditsDue,
+  listIssuedVouchers,
+  listPendingVouchers,
+  type CreditCause,
+} from "./review-data";
+
+export type StatusView =
+  | { on: true; environment: ArcaEnvironment; environmentLabel: string; pointOfSale: number }
+  | { on: false; missing: string[] };
+
+export interface PendingVoucherView {
+  id: string;
+  kindLabel: string;
+  student: string;
+  item: string;
+  amount: string;
+  /** "hace 2 días". */
+  since: string;
+  /** El motivo de ARCA, o `null` si esperó su turno sin error. */
+  reason: string | null;
+  late: boolean;
+}
+
+export interface CreditDueView {
+  saleId: string;
+  cause: CreditCause;
+  student: string;
+  item: string;
+  /** "Factura C 00005-00000046". */
+  invoice: string;
+  invoiceAmount: string;
+  credited: string;
+  remaining: string;
+}
+
+export interface UnusedPurchaseView {
+  saleId: string;
+  student: string;
+  item: string;
+  amount: string;
+  paidOn: string;
+  days: number;
+}
+
+export interface IssuedVoucherView {
+  id: string;
+  saleId: string;
+  kindLabel: string;
+  number: string;
+  date: string;
+  student: string;
+  item: string;
+  amount: string;
+  cae: string;
+  /** Un comprobante de prueba (homologación o local): no es de verdad. */
+  isTrial: boolean;
+  late: boolean;
+  shared: boolean;
+}
+
+export interface InvoicingViewData {
+  status: StatusView;
+  pending: PendingVoucherView[];
+  creditsDue: CreditDueView[];
+  unused: UnusedPurchaseView[];
+  issued: IssuedVoucherView[];
+  /** Cuántas ventas puede facturar "Emitir todas" (de a tandas). */
+  issuableCount: number;
+}
+
+const ENVIRONMENT_LABELS: Record<ArcaEnvironment, string> = {
+  produccion: "producción",
+  homologacion: "prueba en homologación",
+  local: "prueba local",
+};
+
+const KIND_LABELS: Record<VoucherKind, string> = { invoice: "Factura C", credit_note: "Nota de crédito C" };
+
+const HOUR_MS = 3_600_000;
+const HOURS_PER_DAY = 24;
+
+/** "hace 5 horas", "hace 2 días": cuánto lleva pendiente un comprobante. */
+export function pendingSince(createdAt: Date, now: Date): string {
+  const hours = Math.max(0, Math.floor((now.getTime() - createdAt.getTime()) / HOUR_MS));
+  if (hours < 1) return "hace menos de una hora";
+  if (hours < HOURS_PER_DAY) return hours === 1 ? "hace 1 hora" : `hace ${hours} horas`;
+  const days = Math.floor(hours / HOURS_PER_DAY);
+  return days === 1 ? "hace 1 día" : `hace ${days} días`;
+}
+
+/** Los días entre dos días "AAAA-MM-DD". */
+function daysBetween(from: string, to: string): number {
+  const DAY_MS = HOUR_MS * HOURS_PER_DAY;
+  return Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / DAY_MS);
+}
+
+export function toStatusView(setup: InvoicingSetup): StatusView {
+  if (!setup.on) return { on: false, missing: setup.missing };
+  const { environment, pointOfSale } = setup.config;
+  return { on: true, environment, environmentLabel: ENVIRONMENT_LABELS[environment], pointOfSale };
+}
+
+/** Lee de la base todo lo de comprobantes que muestra la pantalla de Facturación. */
+export async function loadInvoicingView(db: Db, setup: InvoicingSetup, now: Date): Promise<InvoicingViewData> {
+  const today = todayInArgentina(now);
+  const config = setup.on ? setup.config : null;
+  const [pending, creditsDue, unused, issued, issuable] = await Promise.all([
+    config ? listPendingVouchers(db, config) : [],
+    config ? listCreditsDue(db, config) : [],
+    listUnusedPurchases(db, now, UNUSED_REFUND_DAYS),
+    listIssuedVouchers(db),
+    config ? listIssuableSaleIds(db, now, { environment: config.environment }, 1) : { ids: [], total: 0 },
+  ]);
+  return {
+    status: toStatusView(setup),
+    pending: pending.map((row) => ({
+      id: row.id,
+      kindLabel: KIND_LABELS[row.kind],
+      student: row.studentName,
+      item: ITEM_LABELS[row.item],
+      amount: formatMoney(row.amountArsMinor, "ARS"),
+      since: pendingSince(row.createdAt, now),
+      reason: row.lastError,
+      late: row.late,
+    })),
+    creditsDue: creditsDue.map((row) => ({
+      saleId: row.saleId,
+      cause: row.cause,
+      student: row.studentName,
+      item: ITEM_LABELS[row.item],
+      invoice: `${KIND_LABELS.invoice} ${formatVoucherNumber(row.pointOfSale, row.invoiceNumber)}`,
+      invoiceAmount: formatMoney(row.invoiceAmountArsMinor, "ARS"),
+      credited: formatMoney(row.creditedArsMinor, "ARS"),
+      remaining: formatMoney(row.remainingArsMinor, "ARS"),
+    })),
+    unused: unused.map((row) => ({
+      saleId: row.saleId,
+      student: row.customerName,
+      item: ITEM_LABELS[row.item],
+      amount: formatMoney(row.amountArsMinor, "ARS"),
+      paidOn: formatDay(row.paidOn),
+      days: daysBetween(row.paidOn, today),
+    })),
+    issued: issued.map((row) => ({
+      id: row.id,
+      saleId: row.saleId,
+      kindLabel: KIND_LABELS[row.kind],
+      number: formatVoucherNumber(row.pointOfSale, row.number),
+      date: formatDay(row.issuedOn),
+      student: row.studentName,
+      item: ITEM_LABELS[row.item],
+      amount: formatMoney(row.amountArsMinor, "ARS"),
+      cae: row.cae,
+      isTrial: row.environment !== "produccion",
+      late: row.late,
+      shared: row.sharedAt !== null,
+    })),
+    issuableCount: issuable.total,
+  };
+}

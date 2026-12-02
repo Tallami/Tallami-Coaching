@@ -1,0 +1,67 @@
+import { RetryAllButton } from "@/admin/billing/review-actions";
+import { FeedbackProvider } from "@/admin/billing/review-feedback";
+import type { StatusView } from "@/admin/billing/invoicing-view";
+import { Badge } from "@/components/ui/badge";
+import { cn } from "@/lib/utils";
+
+interface InvoicingStatusProps {
+  status: StatusView;
+  /** Cuántos comprobantes esperan a ARCA: lo que "Reintentar pendientes" intenta. */
+  pendingCount: number;
+}
+
+/**
+ * Lo primero de Facturación: si la factura automática está encendida (y en qué ambiente de ARCA, con qué punto de
+ * venta) o apagada y qué variables faltan, solo sus nombres, nunca sus valores. No muestra el CUIT ni los datos del
+ * emisor: esos van solo en el PDF.
+ */
+export function InvoicingStatus({ status, pendingCount }: InvoicingStatusProps) {
+  const isOn = status.on;
+  return (
+    <section
+      aria-labelledby="invoicing-status-title"
+      data-testid="invoicing-status"
+      className={cn(
+        "mb-6 min-w-0 border-2 border-ink border-l-[6px] bg-white p-5 narrow:p-4",
+        isOn ? "border-l-zone" : "border-l-gold",
+      )}
+    >
+      <FeedbackProvider>
+        <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+              <h2
+                id="invoicing-status-title"
+                className="text-[1.5rem] leading-tight font-extrabold [font-stretch:75%]"
+              >
+                {status.on
+                  ? `Facturación automática: encendida (${status.environmentLabel}, punto de venta ${status.pointOfSale})`
+                  : `Facturación automática: apagada (faltan ${status.missing.join(", ")})`}
+              </h2>
+              {status.on && status.environment !== "produccion" ? <Badge variant="warn">Prueba</Badge> : null}
+            </div>
+            <p className="mt-1 max-w-prose text-[0.9375rem] text-ink-2">
+              {status.on
+                ? status.environment === "produccion"
+                  ? "Cada venta cobrada por Mercado Pago sale con su Factura C, y cada devolución total con su nota de crédito. Los PDF los ves abajo; el alumno solo ve el que le compartís."
+                  : "Estás en un ambiente de prueba: los comprobantes de acá no valen ante ARCA y no marcan las ventas como facturadas en producción."
+                : "Las ventas se cobran igual y quedan por facturar a mano. Cuando carguen las variables que faltan, la facturación vuelve a encenderse sola."}
+            </p>
+          </div>
+          {status.on ? (
+            <div className="flex flex-col items-start gap-1">
+              <RetryAllButton />
+              <p className="text-[0.875rem] text-ink-2" data-testid="pending-count">
+                {pendingCount === 0
+                  ? "Ningún comprobante pendiente."
+                  : pendingCount === 1
+                    ? "1 comprobante pendiente."
+                    : `${pendingCount} comprobantes pendientes.`}
+              </p>
+            </div>
+          ) : null}
+        </div>
+      </FeedbackProvider>
+    </section>
+  );
+}

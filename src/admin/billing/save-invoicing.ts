@@ -12,6 +12,7 @@ import {
 } from "@/admin/billing/invoicing";
 import { formText } from "@/admin/text";
 import type { Db } from "@/db/client";
+import type { ArcaEnvironment } from "@/invoicing/policy";
 
 /** Qué botón se tocó. */
 export const INVOICING_INTENTS = ["invoiced", "not_required"] as const;
@@ -44,6 +45,7 @@ export async function saveInvoicing(
   db: Db,
   formData: FormData,
   now: Date = new Date(),
+  environment?: ArcaEnvironment,
 ): Promise<SaveInvoicingOutcome> {
   const intent = formText(formData, "intent");
   if (!isIntent(intent)) {
@@ -61,8 +63,8 @@ export async function saveInvoicing(
   try {
     const { updated } =
       intent === "invoiced"
-        ? await markInvoiced(db, ids, invoice, now)
-        : await markInvoiceNotRequired(db, ids, now);
+        ? await markInvoiced(db, ids, invoice, now, environment)
+        : await markInvoiceNotRequired(db, ids, now, environment);
     return { saved: true, intent, updated };
   } catch (error) {
     if (error instanceof InvalidInvoiceError) {

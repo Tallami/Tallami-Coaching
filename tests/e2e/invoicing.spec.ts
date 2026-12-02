@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto";
+import AxeBuilder from "@axe-core/playwright";
 import type { APIRequestContext, Browser, Page } from "@playwright/test";
 import { expect, loginAsAdmin, test } from "../helpers/admin";
+import { PHONE, createSale, createSaleForExisting, uniqueName } from "../helpers/admin-ui";
 import { ARCA_TEST_CUIT, CRON_TEST_SECRET } from "../helpers/admin-server";
 import {
   MOCK_MERCADOPAGO_URL,
@@ -10,9 +12,11 @@ import {
   emailsOf,
   ensureSharedRate,
   returnedOrder,
+  studentName,
   tickAndPay,
 } from "../helpers/checkout-e2e";
 import { newStudentBrowser, signIn, uniqueProviderStudent } from "../helpers/portal-e2e";
+import { formatMoney } from "../../src/lib/money";
 import es from "../../messages/es.json" with { type: "json" };
 
 // La facturación automática de punta a punta: un alumno paga en la web, Mercado Pago (el servidor falso) avisa y
@@ -352,3 +356,384 @@ test("the invoice is issued but the student's portal says nothing of it: no link
     await panel.context.close();
   }
 });
+
+// ---------------------------------------------------------------------------------------------------------------
+// La pantalla de Facturación del panel con la facturación automática encendida (ARCA de mentira, ambiente `local`).
+// Las ventas, los comprobantes y los alumnos son de cada test; ninguno mira totales ni usa "Emitir todas" más que
+// para abrir y cancelar su confirmación: emitiría las ventas de los demás tests, que corren a la vez.
+// ---------------------------------------------------------------------------------------------------------------
+
+const BILLING = "/admin/facturacion";
+const BILLING_HEADING = "Facturación";
+const AXE_TAGS = ["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"];
+
+/** Abre Facturación en el panel y espera a que cargue. */
+async function openBilling(panel: Page): Promise<void> {
+  await panel.goto(BILLING);
+  await expect(panel.getByRole("heading", { name: BILLING_HEADING, level: 1 })).toBeVisible();
+}
+
+/** El aviso que dejó la última acción, si dice `text`. */
+function feedback(panel: Page, text: string | RegExp) {
+  return panel.getByTestId("review-feedback").filter({ hasText: text });
+}
+
+/** Espera a que la fila aparezca (el aviso de Mercado Pago y la tarea de la factura corren después de responder). */
+async function waitForRow(panel: Page, row: () => ReturnType<Page["locator"]>): Promise<void> {
+  await expect(async () => {
+    await openBilling(panel);
+    await expect(row()).toHaveCount(1, { timeout: 2_000 });
+  }).toPass({ timeout: 45_000 });
+}
+
+/** Un alumno de ese país, dado de alta por el formulario. Devuelve su nombre. */
+async function createStudentFrom(panel: Page, country: string): Promise<string> {
+  const name = uniqueName(`Alumno ${country}`);
+  await panel.goto("/admin/alumnos/nuevo");
+  const form = panel.getByRole("form", { name: "Datos del alumno" });
+  await expect(form).toHaveAttribute("data-hydrated", "true");
+  await form.getByLabel("Nombre", { exact: true }).fill(name);
+  await form.getByLabel("País").fill(country);
+  await panel.getByRole("button", { name: "Guardar alumno" }).click();
+  await expect(panel).toHaveURL(/\/admin\/alumnos\/[0-9a-f-]{36}\?guardado=creado$/);
+  return name;
+}
+
+/** El PDF de un comprobante como lo baja `request` (con las cookies de quien la use). */
+async function fetchPdf(request: APIRequestContext, href: string) {
+  const response = await request.get(href);
+  return { response, bytes: response.status() === 200 ? await response.body() : null };
+}
+
+test("the top of Facturación says the automatic invoicing is on, where and with which point of sale, and shows no data of the issuer", async ({
+  browser,
+}) => {
+  const panel = await openPanel(browser);
+  try {
+    await createSale(panel.page, { student: uniqueName("Ines estado"), paymentMethod: "transfer" });
+    await openBilling(panel.page);
+
+    const status = panel.page.getByTestId("invoicing-status");
+    await expect(
+      status.getByRole("heading", { name: "Facturación automática: encendida (prueba local, punto de venta 5)" }),
+    ).toBeVisible();
+    await expect(status.getByText("Prueba", { exact: true })).toBeVisible();
+    await expect(status.getByRole("button", { name: "Reintentar pendientes" })).toBeEnabled();
+    const page = await panel.page.locator("main").innerText();
+    for (const secret of [ARCA_TEST_CUIT, "Emisor de Prueba de los e2e", "Calle de Prueba 123"]) {
+      expect(page).not.toContain(secret);
+    }
+
+    // "Reintentar pendientes" contesta con cuántos salieron y cuántos siguen pendientes.
+    await status.getByRole("button", { name: "Reintentar pendientes" }).click();
+    await expect(feedback(panel.page, /comprobante|No había/)).toBeVisible();
+  } finally {
+    await panel.context.close();
+  }
+});
+
+test("a voucher ARCA does not authorize is in Para revisar with its reason; Reintentar keeps it while ARCA refuses and issues it when ARCA answers", async ({
+  page,
+  browser,
+}) => {
+  // Un link de Temporada Pro por un monto al azar: su importe en pesos es solo de este test.
+  const dollars = 3000 + Math.floor(Math.random() * 3000);
+  const amount = dollars * PESOS_PER_DOLLAR * CENTS_PER_PESO;
+  const amountText = formatMoney(amount, "ARS");
+  const team = `Equipo ${randomUUID().slice(0, 8)}`;
+  const panel = await openPanel(browser);
+  const pending = () => panel.page.getByTestId("pending-voucher").filter({ hasText: amountText });
+  try {
+    await applyAsTeam(page, team);
+    const path = await proLinkPath(panel.page, team, String(dollars));
+
+    const { saleId } = await whileArcaRefuses(page.request, amount, async () => {
+      const bought = await payProLink(browser, path);
+      await expect.poll(() => refusalsOf(page.request, amount), { timeout: 30_000 }).toBeGreaterThan(0);
+
+      await waitForRow(panel.page, pending);
+      await expect(pending()).toContainText("Factura C");
+      await expect(pending()).toContainText("Motivo:");
+      await expect(panel.page.getByTestId("invoicing-status")).toContainText(/comprobantes? pendientes?/);
+
+      // Con ARCA rechazando, reintentar la deja pendiente y lo dice.
+      await pending().getByRole("button", { name: /^Reintentar/ }).click();
+      await expect(feedback(panel.page, "pendiente en ARCA")).toBeVisible();
+      await expect(pending()).toHaveCount(1);
+      return bought;
+    });
+
+    // ARCA vuelve. Otro cobro a la vez puede haber emitido ya este pendiente (los pagos reintentan los pendientes):
+    // si sigue ahí, se reintenta desde el panel; si no, ya está emitido y se mira igual.
+    await openBilling(panel.page);
+    if ((await pending().count()) > 0) {
+      await pending().getByRole("button", { name: /^Reintentar/ }).click();
+      await expect(feedback(panel.page, /emitida en ARCA|ya no está pendiente/)).toBeVisible();
+    }
+    await expect.poll(async () => (await vouchersOfAmount(page.request, amount)).length, { timeout: 30_000 }).toBe(1);
+    const number = await invoiceNumberOf(panel.page, page.request, saleId);
+    expect(await vouchersOfAmount(page.request, amount)).toMatchObject([{ kind: "invoice", number }]);
+    await openBilling(panel.page);
+    await expect(pending()).toHaveCount(0);
+  } finally {
+    await panel.context.close();
+  }
+});
+
+test("a collected sale of a student from Argentina gets its Factura C from the list, once; one from Brazil keeps the form to write down its Factura E", async ({
+  browser,
+}) => {
+  const argentine = uniqueName("Ale Argentina");
+  const brazilian = await (async () => {
+    const panel = await openPanel(browser);
+    try {
+      return { panel, name: await createStudentFrom(panel.page, "BR") };
+    } catch (error) {
+      await panel.context.close();
+      throw error;
+    }
+  })();
+  const { panel } = brazilian;
+  try {
+    await createSale(panel.page, { student: argentine });
+    await createSaleForExisting(panel.page, { student: brazilian.name });
+    await openBilling(panel.page);
+    const list = panel.page.getByTestId("uninvoiced");
+    const argentineRow = list.getByRole("row").filter({ hasText: argentine });
+    const brazilianRow = list.getByRole("row").filter({ hasText: brazilian.name });
+
+    // La del exterior no tiene botón: dice que la Factura E se hace en ARCA, y se anota con el formulario de siempre.
+    await expect(brazilianRow).toHaveCount(1);
+    await expect(brazilianRow.getByRole("button", { name: /Emitir factura C/ })).toHaveCount(0);
+    await expect(brazilianRow).toContainText("Factura E: hacela en ARCA y anotala");
+    await expect(brazilianRow.getByRole("checkbox", { name: new RegExp(`Elegir la venta de ${brazilian.name}`) })).toBeVisible();
+
+    // "Emitir todas" pide confirmar, y cancelar no emite nada.
+    await list.getByRole("button", { name: /^Emitir todas \(\d+\)$/ }).click();
+    const dialog = panel.page.getByRole("dialog", { name: /¿Emitir \d+ facturas? C\?/ });
+    await expect(dialog).toBeVisible();
+    await dialog.getByRole("button", { name: "Cancelar" }).click();
+    await expect(dialog).toBeHidden();
+    await expect(argentineRow).toHaveCount(1);
+
+    // La de Argentina se emite con un botón, y no se puede emitir dos veces.
+    await argentineRow.getByRole("button", { name: /^Emitir factura C/ }).click();
+    const done = feedback(panel.page, /Factura C \d{5}-\d{8} emitida en ARCA\./);
+    await expect(done).toBeVisible();
+    const [, number] = /\d{5}-(\d{8})/.exec((await done.innerText()) ?? "") ?? [];
+    expect(await invoicesNumbered(panel.page.request, Number(number))).toMatchObject([{ amountArsMinor: 6_000_000 }]);
+    await expect(argentineRow).toHaveCount(0);
+    await panel.page.goto("/admin/ventas?q=" + encodeURIComponent(argentine));
+    await panel.page.getByRole("row").filter({ hasText: argentine }).getByRole("link", { name: argentine }).click();
+    const invoice = panel.page.getByTestId("invoice-panel");
+    await expect(invoice).toContainText("Facturada");
+    await expect(invoice).toContainText("Factura C");
+    // Una factura electrónica no se deshace desde la ficha.
+    await expect(invoice.getByRole("button", { name: "Volver a pendiente" })).toHaveCount(0);
+    expect(await invoicesNumbered(panel.page.request, Number(number))).toHaveLength(1);
+
+    // La Factura E de la brasileña se anota a mano, como siempre.
+    await openBilling(panel.page);
+    await brazilianRow.getByRole("checkbox", { name: new RegExp(`Elegir la venta de ${brazilian.name}`) }).check();
+    await panel.page.getByLabel("Tipo de factura").selectOption("E");
+    await panel.page.getByLabel("Número de factura").fill(`00003-${String(Math.floor(Math.random() * 1e8)).padStart(8, "0")}`);
+    await panel.page.getByRole("button", { name: "Marcar como facturadas" }).click();
+    await expect(panel.page).toHaveURL(/guardada=facturadas&cantidad=1$/);
+    await expect(brazilianRow).toHaveCount(0);
+  } finally {
+    await panel.context.close();
+  }
+});
+
+test("a partial refund shows its credit note to issue: the amount is asked, wrong ones are field errors, and a valid one issues the note for exactly that", async ({
+  page,
+  browser,
+}) => {
+  const { student, saleId, paymentId } = await buyVodReview(page);
+  const panel = await openPanel(browser);
+  const credit = () => panel.page.getByTestId("credit-due").filter({ hasText: studentName(student) });
+  try {
+    const number = await invoiceNumberOf(panel.page, page.request, saleId);
+    // Mercado Pago avisa el reembolso parcial: el pago sigue aprobado y la venta solo lo anota.
+    expect(await changePayment(page.request, paymentId, "approved", "partially_refunded")).toBe(200);
+
+    await waitForRow(panel.page, credit);
+    await expect(credit()).toContainText("Reembolso parcial");
+    await expect(credit()).toContainText(`Factura C ${formatted(number)}`);
+    const amountField = credit().getByLabel("Monto a anular, en pesos");
+    const issue = credit().getByRole("button", { name: /^Emitir nota de crédito/ });
+    const remaining = formatMoney(VOD_ARS_MINOR, "ARS");
+    await expect(credit()).toContainText(`Ya anulado: ${formatMoney(0, "ARS")}. Queda por anular: ${remaining}.`);
+    // No se emitió nada por ahora: un reembolso parcial no emite solo.
+    expect(await creditNotesOf(page.request, number)).toEqual([]);
+
+    await issue.click();
+    await expect(credit().getByText("Escribí cuánto se devolvió, en pesos.")).toBeVisible();
+    await expect(amountField).toHaveAttribute("aria-invalid", "true");
+    await amountField.fill("mucho");
+    await issue.click();
+    await expect(credit().getByText(/El monto no es válido/)).toBeVisible();
+    await amountField.fill("0");
+    await issue.click();
+    await expect(credit().getByText("El monto tiene que ser mayor a cero.")).toBeVisible();
+    await amountField.fill(String(Number(VOD.unitPrice) + 1));
+    await issue.click();
+    await expect(credit().getByText(`No puede pasar de lo que queda por anular: ${remaining}.`)).toBeVisible();
+    expect(await creditNotesOf(page.request, number)).toEqual([]);
+
+    // Esto es lo que mira el lector de pantalla y lo que se ve en el celular, con los errores a la vista.
+    await expectAccessible(panel.page, "con los errores del monto");
+    await expectNoSidewaysScroll(panel.page, PHONE);
+
+    // Con un monto válido sale la nota, por ese monto y asociada a la factura.
+    await amountField.fill("1.000,50");
+    await issue.click();
+    await expect(feedback(panel.page, /Nota de crédito C \d{5}-\d{8} emitida por \$ 1\.000,50\./)).toBeVisible();
+    const [note, ...others] = await creditNotesOf(page.request, number);
+    expect(others).toEqual([]);
+    expect(note).toMatchObject({ amountArsMinor: 100_050, associated: { kind: "invoice", number } });
+    // La venta sigue por anular el resto: la fila queda, ahora con lo ya anulado.
+    await expect(credit()).toContainText(`Ya anulado: ${formatMoney(100_050, "ARS")}`);
+
+    // La ficha de la venta sigue sin deshacer una factura electrónica y dice que es de ARCA.
+    await panel.page.goto(`/admin/ventas/${saleId}`);
+    const invoice = panel.page.getByTestId("invoice-panel");
+    await expect(invoice).toContainText("factura electrónica");
+    await expect(invoice.getByRole("button")).toHaveCount(0);
+  } finally {
+    await panel.context.close();
+  }
+});
+
+test("a chargeback shows its credit note to issue for the total, with a confirmation, and it is issued once", async ({
+  page,
+  browser,
+}) => {
+  const { student, saleId, paymentId } = await buyVodReview(page);
+  const panel = await openPanel(browser);
+  const credit = () => panel.page.getByTestId("credit-due").filter({ hasText: studentName(student) });
+  try {
+    const number = await invoiceNumberOf(panel.page, page.request, saleId);
+    expect(await changePayment(page.request, paymentId, "charged_back")).toBe(200);
+
+    await waitForRow(panel.page, credit);
+    await expect(credit()).toContainText("Contracargo");
+    // Un contracargo no emite la nota solo: Mercado Pago todavía puede devolverle la plata a Tallami.
+    expect(await creditNotesOf(page.request, number)).toEqual([]);
+    await runDailyTask(page.request);
+    expect(await creditNotesOf(page.request, number)).toEqual([]);
+
+    await credit().getByRole("button", { name: /^Emitir por el total/ }).click();
+    const dialog = panel.page.getByRole("dialog", { name: /¿Emitir la nota de crédito por/ });
+    await expect(dialog).toBeVisible();
+    await dialog.getByRole("button", { name: "Sí, emitir la nota de crédito" }).click();
+
+    await expect(feedback(panel.page, /Nota de crédito C \d{5}-\d{8} emitida/)).toBeVisible();
+    const notes = await creditNotesOf(page.request, number);
+    expect(notes).toHaveLength(1);
+    expect(notes[0].amountArsMinor).toBe(VOD_ARS_MINOR);
+    await expect(credit()).toHaveCount(0);
+    // Otra pasada de la tarea diaria tampoco agrega otra.
+    await runDailyTask(page.request);
+    expect(await creditNotesOf(page.request, number)).toHaveLength(1);
+  } finally {
+    await panel.context.close();
+  }
+});
+
+test("a voucher is shared from the list: the student sees Factura and downloads a PDF; stopping the share hides it; another student gets a 404", async ({
+  page,
+  browser,
+}) => {
+  const { saleId } = await buyVodReview(page);
+  const panel = await openPanel(browser);
+  const other = await newStudentBrowser(browser);
+  try {
+    const number = await invoiceNumberOf(panel.page, page.request, saleId);
+    const row = () => panel.page.getByTestId("issued-voucher").filter({ hasText: formatted(number) });
+    await waitForRow(panel.page, row);
+
+    // Por defecto el alumno no ve nada, y Tallami baja el PDF desde el panel.
+    await page.goto("/es/portal");
+    await expect(page.getByRole("main").getByRole("article")).toHaveCount(1);
+    await expect(page.getByRole("main").getByRole("link", { name: /^Factura/ })).toHaveCount(0);
+    const adminPdf = await panel.page.request.get(await row().getByRole("link", { name: /^PDF de/ }).getAttribute("href") ?? "");
+    expect(adminPdf.status()).toBe(200);
+    expect(adminPdf.headers()["content-type"]).toContain("application/pdf");
+    await expect(row().getByTestId("shared-badge")).toHaveCount(0);
+
+    // "Compartir" explica qué pasa antes de hacerlo.
+    await row().getByRole("button", { name: /^Compartir en su portal/ }).click();
+    const dialog = panel.page.getByRole("dialog", { name: "¿Compartir este comprobante con el alumno?" });
+    await expect(dialog).toContainText("El alumno podrá ver y bajar este comprobante, que lleva tus datos.");
+    await dialog.getByRole("button", { name: "Compartir", exact: true }).click();
+    await expect(feedback(panel.page, "lo ve y lo puede bajar")).toBeVisible();
+    await expect(row().getByTestId("shared-badge")).toBeVisible();
+    await expectAccessible(panel.page, "con un comprobante compartido");
+
+    // El alumno ve "Factura" en su compra y baja un PDF de verdad.
+    await page.goto("/es/portal");
+    const link = page.getByRole("main").getByRole("link", { name: /^Factura/ });
+    await expect(link).toHaveCount(1);
+    const href = (await link.getAttribute("href")) ?? "";
+    expect(href).toMatch(/^\/api\/portal\/comprobantes\/[0-9a-f-]{36}$/);
+    const mine = await fetchPdf(page.request, href);
+    expect(mine.response.headers()["content-type"]).toContain("application/pdf");
+    expect(mine.bytes?.subarray(0, 4).toString("latin1")).toBe("%PDF");
+
+    // Otro alumno, con ese mismo id, recibe 404 sin cuerpo.
+    await signIn(other.page);
+    const stranger = await other.page.request.get(href);
+    expect(stranger.status()).toBe(404);
+    expect(await stranger.text()).toBe("");
+
+    // "Dejar de compartir" lo esconde otra vez: el enlace se va y la dirección directa da 404.
+    await row().getByRole("button", { name: /^Dejar de compartir/ }).click();
+    await expect(feedback(panel.page, "ya no lo ve")).toBeVisible();
+    await expect(row().getByTestId("shared-badge")).toHaveCount(0);
+    await page.goto("/es/portal");
+    await expect(page.getByRole("main").getByRole("article")).toHaveCount(1);
+    await expect(page.getByRole("main").getByRole("link", { name: /^Factura/ })).toHaveCount(0);
+    expect((await page.request.get(href)).status()).toBe(404);
+  } finally {
+    await other.context.close();
+    await panel.context.close();
+  }
+});
+
+test("Facturación passes the accessibility checks and fits a phone, with its sections open", async ({ browser }) => {
+  const panel = await openPanel(browser);
+  try {
+    await createSale(panel.page, { student: uniqueName("Ofelia accesible"), paymentMethod: "transfer" });
+    await openBilling(panel.page);
+    await expect(panel.page.getByTestId("review")).toBeVisible();
+    await expect(panel.page.getByTestId("issued-vouchers")).toBeVisible();
+
+    await expectAccessible(panel.page, "wide");
+    await panel.page.setViewportSize(PHONE);
+    await openBilling(panel.page);
+    await expectNoSidewaysScroll(panel.page, PHONE);
+    await expectAccessible(panel.page, "phone");
+  } finally {
+    await panel.context.close();
+  }
+});
+
+/** La página no tiene violaciones de accesibilidad de WCAG 2.2 AA. */
+async function expectAccessible(page: Page, label: string): Promise<void> {
+  const results = await new AxeBuilder({ page }).withTags(AXE_TAGS).analyze();
+  expect(results.violations.map(({ id, nodes }) => ({ label, id, targets: nodes.map((node) => node.target) }))).toEqual([]);
+}
+
+/** A ese tamaño de pantalla la página no se desplaza hacia los costados (lo ancho se desplaza adentro de su tabla). */
+async function expectNoSidewaysScroll(page: Page, size: { width: number; height: number }): Promise<void> {
+  const original = page.viewportSize();
+  await page.setViewportSize(size);
+  try {
+    await expect(page.getByRole("heading", { name: BILLING_HEADING, level: 1 })).toBeVisible();
+    const sizes = await page.evaluate(() => ({ scroll: document.documentElement.scrollWidth, inner: window.innerWidth }));
+    expect(sizes.scroll).toBeLessThanOrEqual(sizes.inner);
+  } finally {
+    if (original) await page.setViewportSize(original);
+  }
+}

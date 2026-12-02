@@ -70,6 +70,23 @@ test.describe("billing with the demo data", () => {
     }
   });
 
+  test("with the automatic invoicing off the top says what is missing and the list to invoice is today's list, inside Para revisar", async ({
+    page,
+  }) => {
+    await page.goto("/admin/facturacion");
+
+    const status = page.getByTestId("invoicing-status");
+    await expect(status.getByRole("heading", { level: 2 })).toHaveText(/^Facturación automática: apagada \(faltan ARCA_ENVIRONMENT, /);
+    await expect(status.getByRole("button", { name: "Reintentar pendientes" })).toHaveCount(0);
+    // La lista de lo que falta facturar es la de siempre, adentro de "Para revisar", sin botones de emisión.
+    const review = page.getByTestId("review");
+    await expect(review.getByRole("heading", { name: "Para revisar", level: 2 })).toBeVisible();
+    await expect(review.getByTestId("uninvoiced")).toBeVisible();
+    await expect(review.getByRole("button", { name: /Emitir/ })).toHaveCount(0);
+    await expect(review.getByRole("button", { name: "Marcar como facturadas" })).toBeVisible();
+    await expect(page.getByTestId("issued-vouchers")).toContainText("Todavía no hay comprobantes emitidos");
+  });
+
   test("the overview links to billing and the numbers match", async ({ page }) => {
     const expected = pendingWork(sales, new Date()).uninvoiced;
     await page.goto("/admin");

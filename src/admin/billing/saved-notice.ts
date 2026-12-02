@@ -3,6 +3,7 @@
 // página lo escribe. Todo lo que llega de la dirección es texto del usuario: lo
 // que no se reconoce no muestra nada.
 
+import { ELECTRONIC_INVOICE_MESSAGES } from "@/admin/billing/invoicing";
 import { ADMIN_ROUTES, saleHref } from "@/admin/routes";
 import { firstValue, type SearchParams } from "@/admin/ui/search-params";
 
@@ -39,7 +40,7 @@ export function invoicingNotice(params: SearchParams): string | null {
 }
 
 /** Qué pasó al volver una venta a pendiente: lo que lleva la dirección de la ficha de la venta. */
-export type InvoiceUndoOutcome = "done" | "refused" | "not-collected";
+export type InvoiceUndoOutcome = "done" | "refused" | "not-collected" | "electronic-authorized" | "electronic-pending";
 
 export interface InvoiceUndoNotice {
   tone: "ok" | "error";
@@ -70,15 +71,19 @@ const UNDO_NOTICES: ReadonlyMap<string, InvoiceUndoNotice> = new Map([
     "no-cobrada",
     {
       tone: "error",
-      text: "La factura se queda como está: para volverla a pendiente la venta tiene que estar cobrada o entregada. Si ya la emitiste en ARCA, anularla es con una nota de crédito, que se hace en ARCA.",
+      text: "La factura se queda como está: para volverla a pendiente la venta tiene que estar cobrada o entregada. Si la emitiste a mano en ARCA, anularla es con una nota de crédito, que se hace en ARCA.",
     },
   ],
+  ["en-arca", { tone: "error", text: ELECTRONIC_INVOICE_MESSAGES.authorized }],
+  ["pendiente-en-arca", { tone: "error", text: ELECTRONIC_INVOICE_MESSAGES.pending }],
 ]);
 
 const UNDO_PARAM_BY_OUTCOME: Record<InvoiceUndoOutcome, string> = {
   done: "pendiente",
   refused: "no-se-pudo",
   "not-collected": "no-cobrada",
+  "electronic-authorized": "en-arca",
+  "electronic-pending": "pendiente-en-arca",
 };
 
 /** La dirección de la venta `id` a la que vuelve la acción de volver a pendiente. */

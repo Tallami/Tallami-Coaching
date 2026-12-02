@@ -12,6 +12,11 @@ interface InvoicePanelProps {
   undoAction: (formData: FormData) => void | Promise<void>;
   /** Hoy en Argentina, "AAAA-MM-DD": una venta con fecha de cobro futura todavía no se puede facturar. */
   today: string;
+  /**
+   * Si la venta tiene una factura electrónica en el ambiente de ahora (la que emite el sitio): autorizada o
+   * pendiente. Esa no se vuelve a pendiente ni se anula en ARCA a mano: el panel emite su nota de crédito.
+   */
+  electronic?: "authorized" | "pending" | null;
 }
 
 function BillingLink({ children }: { children: string }) {
@@ -30,6 +35,25 @@ function isIncomeStatus(sale: InvoicePanelProps["sale"]): boolean {
 /** ¿Es una venta cobrada, o sea una que se puede facturar? */
 function isCollected(sale: InvoicePanelProps["sale"]): boolean {
   return isIncomeStatus(sale) && sale.paidOn !== null;
+}
+
+/** Lo que se dice de una venta con una factura electrónica: no se deshace, se anula con una nota de crédito. */
+function ElectronicNote({ electronic }: { electronic: "authorized" | "pending" }) {
+  if (electronic === "pending") {
+    return (
+      <>
+        Su factura electrónica todavía no la autorizó ARCA: se reintenta sola y también la podés reintentar desde{" "}
+        <BillingLink>Facturación</BillingLink>.
+      </>
+    );
+  }
+  return (
+    <>
+      Es una factura electrónica ya autorizada por ARCA, así que no se vuelve a pendiente. Si la venta devuelve toda la
+      plata, la nota de crédito sale sola; si el reembolso es parcial o hay un contracargo, la emitís desde{" "}
+      <BillingLink>Facturación</BillingLink>.
+    </>
+  );
 }
 
 /** Lo que se dice de una venta con factura (o «No requiere») que no se puede volver a pendiente desde acá. */
@@ -56,9 +80,9 @@ function WhyNoUndo({ sale }: { sale: InvoicePanelProps["sale"] }) {
  * se muestra tal cual, sin botón: si ya salió en ARCA, se anula allá con una
  * nota de crédito.
  */
-export function InvoicePanel({ sale, undoAction, today }: InvoicePanelProps) {
+export function InvoicePanel({ sale, undoAction, today, electronic = null }: InvoicePanelProps) {
   const hasInvoiceState = sale.invoiceStatus === "issued" || sale.invoiceStatus === "not_required";
-  const canUndo = hasInvoiceState && isIncomeStatus(sale);
+  const canUndo = hasInvoiceState && isIncomeStatus(sale) && electronic === null;
 
   return (
     <section
@@ -110,6 +134,10 @@ export function InvoicePanel({ sale, undoAction, today }: InvoicePanelProps) {
             </SubmitButton>
           </form>
         </>
+      ) : electronic !== null ? (
+        <p className="mt-3 max-w-prose text-[0.9375rem] text-ink-2">
+          <ElectronicNote electronic={electronic} />
+        </p>
       ) : hasInvoiceState ? (
         <p className="mt-3 max-w-prose text-[0.9375rem] text-ink-2">
           <WhyNoUndo sale={sale} />

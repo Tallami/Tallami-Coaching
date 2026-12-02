@@ -382,6 +382,41 @@ export async function retryPendingVouchers(
 }
 
 /**
+ * Vuelve a intentar un solo comprobante pendiente de esta configuración (el botón "Reintentar" de su fila), con
+ * lo que sigue a una factura autorizada. Devuelve cómo quedó, o `null` si no existe, ya no está pendiente o es de
+ * otra configuración. Nunca tira.
+ */
+export async function retryVoucher(
+  db: Db,
+  issuer: VoucherIssuer,
+  config: InvoicingConfig,
+  voucherId: string,
+  now: Date = new Date(),
+): Promise<VoucherRow | null> {
+  if (!isUuid(voucherId)) return null;
+  try {
+    const [pending] = await db
+      .select({ id: electronicVouchers.id })
+      .from(electronicVouchers)
+      .where(
+        and(
+          eq(electronicVouchers.id, voucherId.toLowerCase()),
+          eq(electronicVouchers.status, "pending"),
+          eq(electronicVouchers.environment, config.environment),
+          eq(electronicVouchers.pointOfSale, config.pointOfSale),
+        ),
+      );
+    if (!pending) return null;
+    const attempt = await issueWithTurn(db, issuer, config, pending.id, now);
+    if (attempt.outcome === "authorized") await followUp(db, issuer, config, attempt.row, now);
+    return toVoucherRow(attempt.row);
+  } catch (error) {
+    console.error(`[facturación] no se pudo reintentar el comprobante ${voucherId} (${errorName(error)}).`);
+    return null;
+  }
+}
+
+/**
  * Comparte el comprobante con el alumno en su portal (`shared`), o deja de compartirlo. Solo se comparte uno
  * autorizado, y compartirlo de nuevo conserva desde cuándo. `false` si no existe (o, al compartir, si todavía
  * no está autorizado).

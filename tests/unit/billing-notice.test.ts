@@ -103,10 +103,23 @@ describe("invoiceUndoPath", () => {
     expect(invoiceUndoPath(ID, "done")).toBe(`/admin/ventas/${ID}?factura=pendiente`);
     expect(invoiceUndoPath(ID, "refused")).toBe(`/admin/ventas/${ID}?factura=no-se-pudo`);
     expect(invoiceUndoPath(ID, "not-collected")).toBe(`/admin/ventas/${ID}?factura=no-cobrada`);
+    expect(invoiceUndoPath(ID, "electronic-authorized")).toBe(`/admin/ventas/${ID}?factura=en-arca`);
+    expect(invoiceUndoPath(ID, "electronic-pending")).toBe(`/admin/ventas/${ID}?factura=pendiente-en-arca`);
+  });
+
+  test("an electronic invoice is not undone: the notices say it is in ARCA or waiting for it", () => {
+    expect(invoiceUndoNotice({ factura: "en-arca" })).toEqual({
+      tone: "error",
+      text: "La factura ya está en ARCA: anulala con una nota de crédito.",
+    });
+    expect(invoiceUndoNotice({ factura: "pendiente-en-arca" })).toEqual({
+      tone: "error",
+      text: "Hay un comprobante pendiente en ARCA para esta venta.",
+    });
   });
 
   test("what it writes is what the notice reads", () => {
-    for (const outcome of ["done", "refused", "not-collected"] as const) {
+    for (const outcome of ["done", "refused", "not-collected", "electronic-authorized", "electronic-pending"] as const) {
       const query = new URLSearchParams(invoiceUndoPath(ID, outcome).split("?")[1]);
 
       expect(invoiceUndoNotice(Object.fromEntries(query))).not.toBeNull();
