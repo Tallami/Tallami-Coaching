@@ -286,7 +286,10 @@ describe("the payments guide of the README", () => {
     expect(PAYMENTS).toMatch(/túnel/);
     expect(PAYMENTS).toContain("Desvincular");
     expect(PAYMENTS).toContain("Invitar al portal");
-    for (const who of ["abogado", "contador", "arca", "precio sin impuestos nacionales"]) expect(PAYMENTS.toLowerCase(), who).toContain(who);
+    // Sin abogado ni contador (decisión de Tallami): lo que queda por hacer es el trámite de ARCA y lo recomendado.
+    for (const what of ["decisiones legales", "arca", "cron_secret", "aaip", "vercel pro", "nuestra parte"]) {
+      expect(PAYMENTS.toLowerCase(), what).toContain(what);
+    }
   });
 
   test("every link of the guide points to Mercado Pago, Resend or this project's research", () => {

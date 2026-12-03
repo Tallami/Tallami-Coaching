@@ -14,6 +14,9 @@ __pycache__/
 # base local del panel de admin (PGlite)
 .data/
 
+# clave privada, pedido y certificado de ARCA (npm run arca:pedido)
+.arca/
+
 # testing
 /coverage/
 /test-results/

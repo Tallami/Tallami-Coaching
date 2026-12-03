@@ -31,6 +31,8 @@ La web queda en http://localhost:3000 (redirige a `/es`, `/pt` o `/en` según el
 | `npm run db:seed:demo` | Carga en la base local (PGlite) 25 alumnos, unas 120 ventas y unos 750 clics en "Reservar" ficticios de los últimos 14 meses, para ver el resumen y Servicios con números. Se niega a correr si hay `DATABASE_URL`; se puede repetir (refresca las fechas). Con `npm run db:seed:demo -- --clear` los borra, y nada más |
 | `npm run admin:password` | Genera el hash de la contraseña del panel (`ADMIN_PASSWORD_HASH`) y un secreto para las sesiones (`ADMIN_SESSION_SECRET`). Ver "Panel de admin" |
 | `npm run admin:reset-passkeys` | Recuperación: borra todas las llaves de acceso del panel y cierra todas las sesiones, después de pedir que escribas `BORRAR LLAVES`. Ver "Guía de recuperación" |
+| `npm run arca:pedido` | Arma la clave privada y el pedido de certificado para ARCA, en la carpeta `.arca/` (que git ignora). Ver "Facturación automática" |
+| `npm run arca:probar` | Prueba en homologación (el ARCA de mentira) que el certificado anda: emite una Factura C de prueba por $1. Se niega a correr en producción. Ver "Facturación automática" |
 | `npm run players:photo -- <usuario>` | Baja la foto de perfil de X de un jugador a `src/assets/players/` |
 | `npm run tweets:record -- <id> [<id> …]` | Guarda la respuesta de X de uno o más tweets en `src/content/tweet-snapshots/` y rehace su índice (necesita internet) |
 | `npm run tweets:index` | Rehace `src/content/tweet-snapshots/index.ts` con los archivos que hay en esa carpeta (sin internet) |
@@ -113,7 +115,7 @@ Estos dos comandos se niegan a correr si hay una `DATABASE_URL` definida: los da
 | Ventas | Todas las ventas, con filtros y búsqueda por alumno; desde acá cargás y editás ventas y exportás el CSV |
 | Servicios | Cada servicio con sus ventas, ingresos, tendencia, clics en "Reservar" y conversión |
 | Alumnos | Cada alumno con lo que compró y su historial; desde acá los cargás y los editás |
-| Facturación | Lo cobrado que todavía no facturaste, lo cobrado y facturado mes a mes, el monotributo y el CSV para el contador |
+| Facturación | Si la facturación automática está encendida, lo que hay que revisar (facturas con error, notas de crédito por emitir, ventas por facturar, compras sin usar para devolver), las facturas y notas de crédito emitidas con su PDF, lo cobrado y facturado mes a mes, el monotributo y el CSV para el contador. Ver "Facturación automática" |
 | Configuración | La categoría del monotributo y su tope; y, en Seguridad, tus llaves de acceso, el código para sumar otro dispositivo y las sesiones abiertas |
 
 **Cargar una venta.** En "Ventas" tocá "Nueva venta" (o "Cargar una venta" en el Resumen). Elegí el alumno (uno que ya está o uno nuevo) y el servicio: el monto se completa con el precio de lista en dólares y lo podés cambiar. Completá la moneda (dólar, peso, real o USDT), el medio de pago, el estado y la fecha de cobro.
@@ -122,13 +124,13 @@ Estos dos comandos se niegan a correr si hay una `DATABASE_URL` definida: los da
 - **Estados.** "Pendiente" es una venta que todavía no cobraste; "Cobrada" y "Entregada" son ventas cobradas; "Cancelada" es una que no se concretó y "Reembolsada", una en la que devolviste la plata. Las ventas no se borran: si no se dio, pasala a cancelada o reembolsada y queda en el historial.
 - **Qué cuenta como ingreso.** Solo las ventas "Cobrada" y "Entregada", y en el día de su fecha de cobro (no el día que entregaste ni el que facturaste). Las pendientes, canceladas y reembolsadas no suman en ningún número del panel, y una venta con fecha de cobro futura recién suma ese día.
 
-**Marcar facturas.** El panel no emite facturas: vos las hacés en ARCA y acá anotás las que ya hiciste. En "Facturación", "Por facturar" lista lo cobrado que falta, agrupado por mes de cobro.
+**Marcar facturas.** Las ventas que nacen de un pago de Mercado Pago se facturan solas (ver "Facturación automática"). Las demás (las que cargás a mano, las del exterior) las facturás vos en ARCA y acá anotás las que ya hiciste; las de Argentina también se pueden facturar desde el panel con "Emitir factura C". En "Facturación", "Por facturar" lista lo cobrado que falta, agrupado por mes de cobro.
 
 1. Elegí una venta, varias o un mes entero con las casillas.
 2. Elegí el tipo de factura (C o E), escribí el número como figura en ARCA (por ejemplo `00003-00000045`) y la fecha de la factura (no puede ser de un día que todavía no llegó).
 3. Tocá "Marcar como facturadas". Una misma factura puede cubrir varias ventas.
 
-"No requiere factura" saca las ventas elegidas de la lista sin anotar ninguna factura (con más de 5 pide confirmar). Si te equivocaste, abrí la venta en "Ventas" y tocá "Volver a pendiente" (borra los datos de la factura y la podés marcar de nuevo; solo en ventas cobradas o entregadas). Una factura ya emitida en ARCA se anula allá, con una nota de crédito.
+"No requiere factura" saca las ventas elegidas de la lista sin anotar ninguna factura (con más de 5 pide confirmar). Si te equivocaste, abrí la venta en "Ventas" y tocá "Volver a pendiente" (borra los datos de la factura y la podés marcar de nuevo; solo en ventas cobradas o entregadas). Una factura emitida por el sitio se anula sola cuando la venta se reembolsa (ver "Notas de crédito"); una que hiciste a mano en ARCA se anula allá, con una nota de crédito.
 
 **Monotributo.** En "Configuración" cargá la categoría (de la A a la K), el tope anual en pesos y desde cuándo rige, copiándolos de la [tabla vigente de ARCA](https://www.arca.gob.ar/monotributo/categorias.asp). El panel suma lo cobrado en pesos en los últimos 12 meses (por fecha de cobro) y lo compara con el tope que cargaste: te dice qué porcentaje llevás usado y cuánto te queda. No consulta ARCA ni verifica nada, y **no es asesoramiento impositivo: confirmalo con tu contador**.
 
@@ -465,7 +467,7 @@ Cuánto tiempo queda cada cosa. La limpieza corre de pasada, cuando alguien entr
 - Los mensajes son del alumno del panel, no de la cuenta: siguen ahí aunque borres o desvincules la cuenta del portal (si el alumno vuelve a entrar con una cuenta vinculada, ve la misma conversación). Para borrarlos, usá «Borrar la conversación» en Mensajes, o borrá al alumno.
 - Una conversación sin mensajes nuevos durante 24 meses se borra sola, con la misma limpieza que las aplicaciones y los pedidos del sitio.
 
-La política de privacidad del sitio (`/es/privacidad`, también en `/pt` y `/en`) dice esto mismo para el público, junto con lo que guardan las compras, los formularios y los clics; su texto está en `src/content/legal/privacy.ts` y es un borrador para el abogado (ver "Pagos" → "Antes de cobrar de verdad"). Si el portal empieza a guardar otra cosa, hay que cambiar esa página. El portal no guarda nada en la base de datos fuera de esta lista. Eso no incluye al servicio de hosting (Vercel), que lleva por su cuenta sus propios registros de los pedidos que recibe el sitio: no están en la base ni los maneja el código.
+La política de privacidad del sitio (`/es/privacidad`, también en `/pt` y `/en`) dice esto mismo para el público, junto con lo que guardan las compras, los formularios y los clics; su texto está en `src/content/legal/privacy.ts` y sigue la investigación del 26/11/2026 y tus decisiones (ver "Pagos" → "Decisiones legales"). Si el portal empieza a guardar otra cosa, hay que cambiar esa página. El portal no guarda nada en la base de datos fuera de esta lista. Eso no incluye al servicio de hosting (Vercel), que lleva por su cuenta sus propios registros de los pedidos que recibe el sitio: no están en la base ni los maneja el código.
 
 ### Probarlo en tu compu
 
@@ -526,13 +528,13 @@ En el panel, dentro de la conversación, hay un botón para borrarla entera (tod
 
 ### Dejarlo listo y probarlo
 
-La migración `drizzle/0009_student_messages.sql` crea las conversaciones, los mensajes y el idioma de la cuenta del portal. Corré `npm run db:migrate` antes de desplegar, como en "Panel de admin" → "Ponerlo en línea". No hay variables nuevas. Los textos del sitio y los legales (términos y privacidad) ya hablan del chat; siguen siendo un borrador para el abogado. Para el abogado queda una pregunta nueva: si el chat privado con alumnos menores necesita algo más, por ejemplo un aviso al adulto que pagó.
+La migración `drizzle/0009_student_messages.sql` crea las conversaciones, los mensajes y el idioma de la cuenta del portal. Corré `npm run db:migrate` antes de desplegar, como en "Panel de admin" → "Ponerlo en línea". No hay variables nuevas. Los textos del sitio y los legales (términos y privacidad) ya hablan del chat; siguen la investigación del 26/11/2026 y tus decisiones (ver "Pagos" → "Decisiones legales"). Queda sin resolver, y lo asumís, si el chat privado con alumnos menores necesita algo más, por ejemplo un aviso al adulto que pagó.
 
 `npm run test` y `npm run test:e2e` cubren el chat sin salir a internet.
 
 ## Pagos
 
-La web cobra con Mercado Pago (Checkout Pro). El alumno toca un servicio, entra con Discord o Google, ve el precio en dólares y en pesos, marca que paga un adulto y paga en Mercado Pago; la web nunca ve los datos de la tarjeta. Cuando Mercado Pago confirma el pago, la venta aparece sola en Ventas (en pesos y en dólares, medio de pago Mercado Pago, factura pendiente), la compra aparece en el portal del alumno y te llega un email. Temporada Pro no se paga desde los botones: el equipo aplica, la aplicación cae en **Aplicaciones** y, si encajan, desde su ficha tocás «Generar link de pago» (USD 2.500 por defecto, lo podés cambiar; el link sirve una vez y vence a los 14 días). El BOTÓN DE ARREPENTIMIENTO, el de baja y el formulario de contacto caen en **Pedidos del sitio**.
+La web cobra con Mercado Pago (Checkout Pro). El alumno toca un servicio, entra con Discord o Google, ve el precio en dólares y en pesos y paga en Mercado Pago (sin casilla de adulto: muchos alumnos son menores y paga un adulto responsable, pero la web no lo controla); la web nunca ve los datos de la tarjeta. Cuando Mercado Pago confirma el pago, la venta aparece sola en Ventas (en pesos y en dólares, medio de pago Mercado Pago), el sitio pide su Factura C a ARCA (ver "Facturación automática"), la compra aparece en el portal del alumno y te llega un email. Temporada Pro no se paga desde los botones: el equipo aplica, la aplicación cae en **Aplicaciones** y, si encajan, desde su ficha tocás «Generar link de pago» (USD 2.500 por defecto, lo podés cambiar; el link sirve una vez y vence a los 14 días). El BOTÓN DE ARREPENTIMIENTO, el de baja y el formulario de contacto caen en **Pedidos del sitio**.
 
 Esta guía sigue a "Portal del alumno": sin el portal andando nadie puede entrar, y sin entrar nadie puede comprar.
 
@@ -563,7 +565,7 @@ Antes de cobrar de verdad, hacé una compra con las credenciales de prueba:
 
 1. Cargá el *Access Token* de prueba en `MERCADOPAGO_ACCESS_TOKEN` y volvé a desplegar.
 2. En la aplicación de Mercado Pago, en «Cuentas de prueba», creá una cuenta de prueba de comprador de Argentina ([Cuentas de prueba](https://www.mercadopago.com.ar/developers/es/docs/checkout-pro/additional-content/your-integrations/test/accounts)). Mercado Pago muestra su usuario, su contraseña y el código de verificación que pide al entrar.
-3. En una ventana privada, abrí la web, tocá un servicio, entrá con tu Discord o tu Google, marcá la casilla y pagá. En Mercado Pago entrá con la cuenta de prueba del comprador y pagá con una [tarjeta de prueba](https://www.mercadopago.com.ar/developers/es/docs/checkout-pro/additional-content/your-integrations/test/cards): como nombre del titular, `APRO` aprueba el pago y `OTHE` lo rechaza.
+3. En una ventana privada, abrí la web, tocá un servicio, entrá con tu Discord o tu Google y pagá. En Mercado Pago entrá con la cuenta de prueba del comprador y pagá con una [tarjeta de prueba](https://www.mercadopago.com.ar/developers/es/docs/checkout-pro/additional-content/your-integrations/test/cards): como nombre del titular, `APRO` aprueba el pago y `OTHE` lo rechaza.
 4. Fijate que volvés al portal con el pago confirmado, que la venta aparece en Ventas y que te llegaron los dos emails (el tuyo y el del comprador).
 5. Cuando todo ande, cambiá `MERCADOPAGO_ACCESS_TOKEN` por el de producción y volvé a desplegar. Las ventas de prueba quedaron como cobradas: abrilas y pasalas a «Cancelada» para que no cuenten como ingreso (las ventas no se borran).
 
@@ -571,7 +573,7 @@ Antes de cobrar de verdad, hacé una compra con las credenciales de prueba:
 
 ### Reembolsos y contracargos
 
-Los reembolsos se hacen en Mercado Pago, desde el pago: el panel no devuelve plata. Cuando Mercado Pago lo confirma, el aviso pasa la venta a «Reembolsada» sola (si ya la habías marcado, no cambia nada). Un reembolso parcial deja la venta cobrada, lo anota en sus notas y te avisa por email. Un contracargo o una mediación te llegan por email con el link a la venta; si el banco le da la razón al comprador, la venta pasa a «Reembolsada». Mercado Pago solo permite reembolsar hasta 180 días después del pago: por eso las compras sin usar vencen a los 150.
+Los reembolsos se hacen en Mercado Pago, desde el pago: el panel no devuelve plata. Cuando Mercado Pago lo confirma, el aviso pasa la venta a «Reembolsada» sola (si ya la habías marcado, no cambia nada). Un reembolso parcial deja la venta cobrada, lo anota en sus notas y te avisa por email. Un contracargo o una mediación te llegan por email con el link a la venta; si el banco le da la razón al comprador, la venta pasa a «Reembolsada». Un reembolso total emite solo la nota de crédito de la factura (ver "Facturación automática"). Mercado Pago solo permite reembolsar hasta 180 días después del pago: por eso a los 150 días sin usar se devuelve todo (el panel te lo marca en "Para revisar").
 
 ### Si quien compra ya estaba en el panel
 
@@ -583,13 +585,95 @@ Un alumno que cargaste a mano y compra con una cuenta que nunca vinculaste queda
 
 El panel no borra alumnos: el duplicado queda en la lista, sin ventas ni cuenta.
 
+### Decisiones legales
+
+Los textos de `/es/terminos`, `/es/reembolsos`, `/es/privacidad` y las preguntas frecuentes (y sus versiones en portugués e inglés) están en `src/content/legal/` y siguen la investigación del 26/11/2026 (el informe local `reports/Facturación mensual y requisitos legales.md`, que no está en git) y tus decisiones. No pasaron por un abogado ni por un contador: decidiste no contratarlos. Esto es lo que aceptaste, para que lo recuerdes:
+
+- **Sin tus datos en el sitio.** No figuran tu nombre completo de empresa, CUIT, domicilio ni email, y no hay QR de Data Fiscal de ARCA. La ley de defensa del consumidor y ARCA piden mostrarlos: asumís el riesgo.
+- **Brasil.** El sitio no está adaptado a la ley brasileña. Por ahora un brasileño paga por PayPal, a mano (le escribe al chat y coordinan).
+- **Menores.** No hay casilla de adulto ni controles de edad: no se puede controlar quién paga. Los términos dicen que un menor necesita el permiso de sus padres.
+- **La factura.** El PDF lleva tus datos por ley, así que solo lo ve quien lo pida: lo compartís vos desde el panel con "Compartir en su portal" (ver "Facturación automática"). ARCA pide entregar la factura al comprador; lo asumís.
+
 ### Antes de cobrar de verdad
 
-Lo que no resuelve el código, del doc de investigación legal ([Tallami: legal terms and FAQ research](https://claude.ai/artifact/76qjGsq1LQj6sJmFQRsYzK)):
+1. **Cuenta de Mercado Pago, dominio y avisos.** Las credenciales de Mercado Pago y la prueba con usuarios de prueba (arriba), el dominio verificado en Resend para `PUBLIC_EMAIL_FROM`, `ADMIN_ALERT_EMAIL` y las migraciones aplicadas (`npm run db:migrate`, hasta la `0010`).
+2. **El trámite de ARCA, una sola vez.** Es lo que enciende la factura automática: está todo paso a paso en "Facturación automática". Sin eso, todo funciona menos la factura (las ventas se cobran y quedan por facturar).
+3. **`CRON_SECRET` en Vercel.** Para la tarea diaria (ver "Facturación automática" → "La tarea diaria"). Sin él, los reintentos de facturas siguen pasando con cada pago y desde el botón "Reintentar" del panel; lo que no corre es la tarea diaria (el repaso de ventas sin factura y los avisos de 120 días).
+4. **Recomendado y gratis: inscribir la base de datos en la AAIP** (Trámites a Distancia, con clave fiscal nivel 2).
+5. **Recomendado: Vercel Pro.** El plan gratis de Vercel es para uso no comercial, y esto es un negocio.
+6. **Una cuenta de Mercado Pago solo para las ventas.** Y una vez por mes, controlá en "Nuestra Parte" (ARCA) que lo cobrado coincide con lo facturado.
+7. **La cuenta de Mercado Pago tiene que aceptar coaching** y, si querés cobrar de fuera de Argentina, compradores del exterior; hasta saberlo, desde otro país se paga por PayPal (la web lo dice).
 
-- **Abogado.** Los textos de `/es/terminos`, `/es/reembolsos` y `/es/privacidad` (y sus versiones en portugués e inglés) son borradores: están en `src/content/legal/` y los tiene que revisar un abogado. Las preguntas abiertas del doc: qué tiene que decir la web sobre vos (sin CUIT, email ni dirección), cuándo cuenta como usado cada servicio, la regla de los 15 minutos y el vencimiento a los 150 días, si alcanza la casilla de adulto, si los datos guardados en Brasil necesitan algo más, y si las páginas en portugués necesitan algo por la ley de Brasil.
-- **Contador.** Si te corresponde el QR de Data Fiscal de ARCA y la línea «precio sin impuestos nacionales» (todavía no están en la web), que la factura vaya a nombre de quien paga (el adulto, cuando paga por un menor) y cuánto tiempo hay que guardar las ventas.
-- **Cuenta de Mercado Pago.** Que acepte coaching como actividad y si acepta compradores de fuera de Argentina; hasta saberlo, la web solo ofrece pagar desde Argentina y al resto le dice que te escriba.
+## Facturación automática
+
+### Qué hace y qué no
+
+Cada vez que Mercado Pago aprueba un pago (servicios y links de Temporada Pro), el sitio le pide a ARCA una **Factura C** por el total cobrado en pesos, a nombre de "Consumidor Final", sin que hagas nada. Si el pago se reembolsa entero, pide la **Nota de Crédito C** que lo anula. Es gratis: usa el servicio web de ARCA.
+
+Lo que **no** hace:
+
+- No factura las ventas del exterior (PayPal, cripto): esas siguen siendo Factura E hecha por vos en ARCA, y las anotás en el panel como siempre.
+- No factura solo lo que cargás a mano en Ventas: en "Facturación" tienen un botón "Emitir factura C" (para alumnos de Argentina), una por una o todas juntas.
+- No devuelve plata: los reembolsos se hacen en Mercado Pago; el sitio solo emite la nota de crédito.
+- **El PDF de la factura no le llega al alumno**, ni por email ni en el portal, salvo que vos lo compartas. Si un comprador la exige, entrá a "Facturación", buscá la factura emitida y tocá "Compartir en su portal": desde ese momento la ve en su compra y la puede bajar. "Dejar de compartir" la vuelve a esconder. El PDF lleva tus datos (nombre, CUIT, domicilio) porque la ley lo exige; el sitio no los muestra en ningún otro lado.
+
+Si falta algo de la configuración, la facturación queda **apagada**: las ventas se cobran igual, quedan por facturar y el panel "Facturación" te dice qué variable falta.
+
+### Los trámites en ARCA (una sola vez)
+
+Necesitás tu clave fiscal con **nivel de seguridad 3**. Los nombres de los pasos de ARCA cambian de vez en cuando: si algo no coincide, mandan las guías oficiales de ARCA.
+
+1. **Punto de venta.** En ARCA, servicio "Administración de puntos de venta y domicilios", creá un punto de venta nuevo con el sistema **"Factura electrónica – Monotributo – Web Services"**. Anotá su número: es `ARCA_POINT_OF_SALE`.
+2. **El pedido de certificado.** En tu compu, en una terminal en la carpeta del proyecto (en PowerShell), cargá tu CUIT (11 dígitos, sin guiones) y tu nombre, y corré el pedido:
+
+   ```powershell
+   $env:ARCA_CUIT="20123456789"; $env:ARCA_ISSUER_NAME="Tu Nombre"; npm run arca:pedido
+   ```
+
+   Crea la carpeta `.arca/` con dos archivos: `pedido.csr` (el pedido, que es lo que le subís a ARCA) y `clave-privada.key` (tu clave privada: **no se la des a nadie ni la subas a ningún lado**; git la ignora). Si ya existe una clave, no la pisa: el certificado que te dé ARCA solo sirve con esa clave.
+3. **El certificado de prueba (homologación).** En ARCA, con el servicio "WSASS - Autogestión Certificados Homologación", creá un certificado subiendo `pedido.csr`, y autorizalo para el servicio **wsfe** (facturación electrónica) con tu punto de venta. Descargá el certificado y guardalo como `.arca/certificado.crt`. Si no encontrás el servicio en tu cuenta, hay que agregarlo en el "Administrador de Relaciones de Clave Fiscal".
+4. **Probar en homologación.** Cargá en la terminal el ambiente de prueba, tu CUIT y el número del punto de venta que creaste (si ARCA de prueba no lo acepta, probá con `1`) y corré la prueba:
+
+   ```powershell
+   $env:ARCA_ENVIRONMENT="homologacion"; $env:ARCA_CUIT="20123456789"; $env:ARCA_POINT_OF_SALE="1"; npm run arca:probar
+   ```
+
+   Lee el certificado y la clave de `.arca/`, inicia sesión en ARCA de prueba y emite **una** Factura C de $1. Tiene que mostrar el CAE, el número y la fecha. Nunca muestra el certificado, la clave ni los tokens. Si falla, el mensaje dice por dónde mirar (casi siempre es la autorización de wsfe o el número del punto de venta). El ticket de acceso queda guardado en `.arca/` y dura 12 horas: ARCA no da otro enseguida, así que repetir la prueba en ese rato anda igual. La prueba se niega a correr con `ARCA_ENVIRONMENT=produccion`.
+5. **El certificado de verdad (producción).** Repetí el paso 3 con el servicio **"Administración de Certificados Digitales"** (con el mismo `pedido.csr`), autorizá el certificado a **wsfe** en el **"Administrador de Relaciones de Clave Fiscal"** para tu CUIT y el punto de venta, y descargalo.
+6. **Cargar las variables en Vercel** (Project Settings → Environment Variables; las secretas, como «Secret»; ver `.env.example` con los comentarios de cada una):
+
+   | Variable | Qué va |
+   | --- | --- |
+   | `ARCA_ENVIRONMENT` | `homologacion` para probar el sitio contra el ARCA de prueba, `produccion` para facturar de verdad |
+   | `ARCA_CUIT` | Tu CUIT, 11 dígitos |
+   | `ARCA_POINT_OF_SALE` | El número del punto de venta de Web Services |
+   | `ARCA_CERT` | El certificado (el texto del `.crt`, tal cual o en una línea con `\n`) |
+   | `ARCA_KEY` | La clave privada (el texto de `clave-privada.key`, igual) |
+   | `ARCA_ISSUER_NAME`, `ARCA_ISSUER_ADDRESS`, `ARCA_ISSUER_GROSS_INCOME`, `ARCA_ISSUER_ACTIVITY_START` | Tus datos para el PDF: nombre, domicilio comercial, número de ingresos brutos e inicio de actividades (`AAAA-MM-DD`). Solo aparecen en el PDF |
+   | `CRON_SECRET` | Un texto largo y al azar, para la tarea diaria (ver abajo) |
+
+   Con `ARCA_ENVIRONMENT=homologacion` cargá el certificado de prueba; al pasar a `produccion`, el de producción (el de prueba no sirve ahí). Volvé a desplegar. En "Facturación", la tarjeta de arriba dice si la facturación está encendida (en prueba o en producción) o qué falta. Una factura de homologación no vale nada ante ARCA y **no cuenta** en el panel como facturada.
+7. **Pasar a producción.** Cambiá `ARCA_ENVIRONMENT` a `produccion` y cargá el certificado de producción en `ARCA_CERT` (la clave es la misma). Antes de volver a desplegar, mirá el aviso de abajo.
+
+> **Antes de encender la facturación en producción.** (1) **Nunca factures a mano con ese punto de venta**: el sitio numera las facturas de corrido, y una factura hecha a mano en el medio rompe el orden. Para lo que hagas a mano usá otro punto de venta. (2) La tarea diaria revisa las ventas de Mercado Pago de los **últimos 10 días** que no tienen factura y las factura. Si esas ventas ya las facturaste a mano en ARCA, marcalas antes en el panel (ver "Marcar facturas", en "Panel de admin"): si no, el repaso las factura de nuevo.
+
+### La tarea diaria
+
+Vercel llama una vez por día a `/api/cron/diario` (está en `vercel.json`, a las 9 de Argentina; en el plan gratis Vercel puede demorarla hasta una hora). Esa tarea: reintenta las facturas que quedaron pendientes, factura las ventas de Mercado Pago de los últimos 10 días que se quedaron sin factura y manda el aviso a quienes tienen una compra de 120 días sin usar. Está protegida con `CRON_SECRET`: Vercel lo manda solo en cada llamada, y sin él la tarea responde que falta y no corre. Sin la tarea diaria no se rompe nada: cada pago nuevo reintenta las pendientes, y también el botón "Reintentar" del panel.
+
+Vercel marca los "Cron Jobs" como la forma anterior de programar tareas, y propone "Schedules" (con `schedules` en `vercel.json` y `"requestMethod": "GET"`). Las dos andan y mandan el mismo `Authorization: Bearer <CRON_SECRET>`; este sitio usa la actual (`crons`), que sigue funcionando. Si algún día Vercel la retira, hay que mover la entrada a `schedules` como dice su [guía de migración](https://vercel.com/docs/schedules/migrate-from-cron-jobs).
+
+### Si una factura falla
+
+En "Facturación" → "Para revisar" aparece cada factura con error, con el motivo que dio ARCA, y un botón **Reintentar**. Casi siempre es ARCA caída o un problema del certificado (venció, o falta autorizar wsfe): se arregla y se reintenta. El sitio nunca emite dos facturas para la misma venta, aunque reintentes o se corte a mitad de camino. Las que no se emitieron por la web (ventas cargadas a mano) aparecen como "Ventas por facturar", con "Emitir factura C" o "Emitir todas"; las del exterior, con el formulario de la Factura E de siempre. Si el sitio emite una factura más de 10 días después del cobro, la fecha es la del día de emisión y el panel la marca "fuera de término".
+
+### Notas de crédito
+
+- **Reembolso total** de una venta con factura emitida por el sitio (el aviso de Mercado Pago, o cuando pasás la venta a "Reembolsada" o "Cancelada" en el panel): el sitio emite solo la Nota de Crédito C por el total, asociada a la factura.
+- **Reembolso parcial o contracargo:** no se emite sola. En "Para revisar" aparece "Emitir nota de crédito": escribís el monto, o dejás el total, o la descartás.
+- **Compras de 150 días sin usar:** aparecen en "Para revisar" para devolver; devolvés en Mercado Pago y, al llegar el aviso, sale la nota de crédito.
+
+Una nota de crédito también se puede compartir con el alumno ("Compartir en su portal"), igual que una factura.
 
 ## Deploy (Vercel)
 
@@ -601,7 +685,7 @@ Variables de entorno (Project Settings → Environment Variables):
 | --- | --- |
 | `NEXT_PUBLIC_SITE_URL` | Origen público del sitio, sin barra final (por ejemplo `https://tallami.com`). Define canonical, hreflang, Open Graph, `sitemap.xml` y `robots.txt`. Se lee en el build: si la cambiás, volvé a desplegar. También es la dirección a la que quedan atadas las llaves de acceso del panel: si cambia, dejan de servir (ver "La dirección de la web"). |
 
-Las variables del portal del alumno (`PORTAL_SESSION_SECRET`, `DISCORD_*` y `GOOGLE_*`) se cargan como dice "Portal del alumno" → "Dejarlo listo". Las direcciones de vuelta de Discord y Google salen de `NEXT_PUBLIC_SITE_URL`. Las de pagos (`MERCADOPAGO_ACCESS_TOKEN`, `MERCADOPAGO_WEBHOOK_SECRET` y `PUBLIC_EMAIL_FROM`), como dice "Pagos" → "Dejarlo listo"; la dirección del aviso de Mercado Pago también sale de `NEXT_PUBLIC_SITE_URL`.
+Las variables del portal del alumno (`PORTAL_SESSION_SECRET`, `DISCORD_*` y `GOOGLE_*`) se cargan como dice "Portal del alumno" → "Dejarlo listo". Las direcciones de vuelta de Discord y Google salen de `NEXT_PUBLIC_SITE_URL`. Las de pagos (`MERCADOPAGO_ACCESS_TOKEN`, `MERCADOPAGO_WEBHOOK_SECRET` y `PUBLIC_EMAIL_FROM`), como dice "Pagos" → "Dejarlo listo". Las de la facturación (`ARCA_*` y `CRON_SECRET`), como dice "Facturación automática". La dirección del aviso de Mercado Pago también sale de `NEXT_PUBLIC_SITE_URL`.
 
 Para el panel en producción `NEXT_PUBLIC_SITE_URL` es obligatoria (ver "Ponerlo en línea", paso 5). Si no está definida (o está vacía), el build usa `https://${VERCEL_PROJECT_PRODUCTION_URL}`: el dominio de producción del proyecto (por ejemplo `tallami-coaching.vercel.app`), que Vercel define solo. Así los metadatos nunca apuntan a `localhost` en un deploy. Fuera de Vercel y sin ninguna de las dos, se usa `http://localhost:3000`.
 
