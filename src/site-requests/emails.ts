@@ -7,9 +7,9 @@ import type { siteRequests } from "@/db/schema";
 import { sendPublicEmail, sendTallamiEmail, type EmailDeps } from "@/email/send";
 import type { Locale } from "@/i18n/routing";
 import { SITE_URL } from "@/lib/site-url";
-import en from "../../messages/en.json";
-import es from "../../messages/es.json";
-import pt from "../../messages/pt.json";
+import en from "../../messages/en.json" with { type: "json" };
+import es from "../../messages/es.json" with { type: "json" };
+import pt from "../../messages/pt.json" with { type: "json" };
 
 type SiteRequestRow = typeof siteRequests.$inferSelect;
 

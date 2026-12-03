@@ -20,9 +20,9 @@ import { errorName } from "@/lib/error-name";
 import { SITE_URL } from "@/lib/site-url";
 import { accountForCustomer, type PortalAccount } from "@/portal/accounts";
 import { formatPortalDay } from "@/portal/format";
-import en from "../../messages/en.json";
-import es from "../../messages/es.json";
-import pt from "../../messages/pt.json";
+import en from "../../messages/en.json" with { type: "json" };
+import es from "../../messages/es.json" with { type: "json" };
+import pt from "../../messages/pt.json" with { type: "json" };
 import { UNUSED_REFUND_DAYS, isUnusedPurchase, listPurchasesToRemind, type UnusedPurchase } from "./unused";
 
 const CATALOGS: Record<Locale, typeof es> = { es, pt, en };

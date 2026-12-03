@@ -3,8 +3,9 @@
 // parten del esquema de catorce cláusulas del diseño de pagos
 // (docs/superpowers/specs/2026-11-03-payments-mercadopago-design.md) y de las reglas que aceptó Tallami.
 //
-// El aviso de Epic se importa del catálogo (`messages/*.json`, con `with { type: "json" }`, como en
-// todo `src/`): así el pie y los términos dicen exactamente lo mismo, con una sola fuente.
+// El aviso de Epic se importa del catálogo (`messages/*.json`): así el pie y los términos dicen
+// exactamente lo mismo, con una sola fuente. Los tests e2e importan este módulo desde Playwright, que
+// exige el atributo `with { type: "json" }`; todos los imports del catálogo en `src/` lo llevan.
 //
 // Los números que el código hace cumplir (plazos de entrega, aviso y devolución de compras sin usar,
 // vencimiento de links) salen de `src/payments/policy.ts`; los que son reglas de Tallami sin código

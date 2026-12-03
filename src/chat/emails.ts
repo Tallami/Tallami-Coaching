@@ -15,9 +15,9 @@ import type { Locale } from "@/i18n/routing";
 import { SITE_URL } from "@/lib/site-url";
 import { accountForCustomer } from "@/portal/accounts";
 import { eq } from "drizzle-orm";
-import en from "../../messages/en.json";
-import es from "../../messages/es.json";
-import pt from "../../messages/pt.json";
+import en from "../../messages/en.json" with { type: "json" };
+import es from "../../messages/es.json" with { type: "json" };
+import pt from "../../messages/pt.json" with { type: "json" };
 import type { MessageSender } from "./policy";
 
 const CATALOGS: Record<Locale, typeof es> = { es, pt, en };

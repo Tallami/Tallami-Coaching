@@ -18,9 +18,9 @@ import { formatMoment } from "@/admin/dates";
 import { formatMoney } from "@/lib/money";
 import { SITE_URL } from "@/lib/site-url";
 import { formatPortalMoney } from "@/portal/format";
-import en from "../../messages/en.json";
-import es from "../../messages/es.json";
-import pt from "../../messages/pt.json";
+import en from "../../messages/en.json" with { type: "json" };
+import es from "../../messages/es.json" with { type: "json" };
+import pt from "../../messages/pt.json" with { type: "json" };
 import type { ApplyOutcome } from "./apply";
 import { REPLAY_DELIVERY_HOURS, STATEMENT_DESCRIPTOR } from "./policy";
 
