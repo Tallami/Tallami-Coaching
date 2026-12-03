@@ -107,6 +107,23 @@ describe("a sale with a production or local electronic invoice", () => {
     expect((await saleRow(db, plain)).invoiceStatus).toBe("pending");
   });
 
+  test("the refusal says which sale it is: the student and the collection date", async () => {
+    const withVoucher = await pendingSale();
+    const plain = await insertCollectedSale(db);
+
+    const refusal = markInvoiced(db, [plain, withVoucher], HAND_MADE, NOW);
+
+    await expect(refusal).rejects.toThrow(PENDING_IN_ARCA);
+    await expect(refusal).rejects.toThrow("Lucía Alumna Reservada");
+    await expect(refusal).rejects.toThrow("cobrada el 13/11/2026");
+    // Solo nombra la que tiene el comprobante, no las que se podían marcar.
+    const message = await refusal.then(
+      () => "",
+      (error: Error) => error.message,
+    );
+    expect(message.match(/Lucía Alumna Reservada/g)).toHaveLength(1);
+  });
+
   test("a sale without vouchers is marked and undone as always", async () => {
     const saleId = await insertCollectedSale(db);
 

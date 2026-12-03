@@ -40,6 +40,8 @@ export interface PendingVoucherView {
   otherPointOfSale: number | null;
   /** Ya se le pidió un número a ARCA con ese punto de venta: no se puede mover al de ahora. */
   attempted: boolean;
+  /** Una nota de crédito sale con el punto de venta de su factura: solo las facturas se mueven al de ahora. */
+  isCreditNote: boolean;
 }
 
 export interface CreditDueView {
@@ -144,6 +146,7 @@ export async function loadInvoicingView(db: Db, setup: InvoicingSetup, now: Date
       late: row.late,
       otherPointOfSale: config && row.pointOfSale !== config.pointOfSale ? row.pointOfSale : null,
       attempted: row.attempted,
+      isCreditNote: row.kind === "credit_note",
     })),
     creditsDue: creditsDue.map((row) => ({
       saleId: row.saleId,

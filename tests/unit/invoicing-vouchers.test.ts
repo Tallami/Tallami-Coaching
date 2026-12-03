@@ -626,6 +626,60 @@ describe("retryPendingVouchers", () => {
     expect(issuer.authorizeCalls).toEqual([]);
   });
 
+  test("the move to the configured point of sale waits for the turn: with the turn taken by another, nothing moves", async () => {
+    const saleId = await insertCollectedSale(db);
+    issuer.unavailable = true;
+    await invoiceSale(db, issuer, CONFIG, saleId, NOW);
+    issuer.unavailable = false;
+    await db
+      .update(invoicingTurn)
+      .set({ holder: "otro-proceso", expiresAt: after(NOW, MINUTE_MS) })
+      .where(eq(invoicingTurn.id, "emision"));
+
+    await expect(retryPendingVouchers(db, issuer, { ...CONFIG, pointOfSale: 6 }, NOW)).resolves.toBe(0);
+
+    expect(await vouchersOf(db, saleId)).toMatchObject([{ status: "pending", pointOfSale: CONFIG.pointOfSale }]);
+  });
+
+  test("a voucher moved to another point of sale while this instance holds the turn is not recorded under the wrong one", async () => {
+    const saleId = await insertCollectedSale(db);
+    issuer.unavailable = true;
+    await invoiceSale(db, issuer, CONFIG, saleId, NOW);
+    issuer.unavailable = false;
+    // Otro proceso (con el turno vencido) la pasa al punto de venta 7 mientras esta instancia pide el último número.
+    issuer.beforeLastNumber = async () => {
+      issuer.beforeLastNumber = null;
+      await db.update(electronicVouchers).set({ pointOfSale: 7 }).where(eq(electronicVouchers.saleId, saleId));
+    };
+
+    await expect(retryPendingVouchers(db, issuer, CONFIG, NOW)).resolves.toBe(0);
+
+    expect(issuer.authorizeCalls).toEqual([]);
+    expect(await vouchersOf(db, saleId)).toMatchObject([
+      { status: "pending", pointOfSale: 7, number: null, attemptStartedAt: null },
+    ]);
+  });
+
+  test("in-term pending vouchers go first, by collection date, even if an out-of-term one was noted earlier", async () => {
+    const earlier = new Date("2026-11-01T15:00:00.000-03:00");
+    const outOfTerm = await insertCollectedSale(db, { paidOn: "2026-10-20" });
+    const inTerm = await insertCollectedSale(db, { paidOn: "2026-11-10" });
+    issuer.unavailable = true;
+    // La vieja se anotó el 1/11 (su fecha provisional es 1/11); la reciente, el 10/11 (su fecha, 10/11).
+    await invoiceSale(db, issuer, CONFIG, outOfTerm, earlier);
+    await invoiceSale(db, issuer, CONFIG, inTerm, new Date("2026-11-10T15:00:00.000-03:00"));
+    issuer.unavailable = false;
+
+    await expect(retryPendingVouchers(db, issuer, CONFIG, NOW)).resolves.toBe(2);
+
+    const issued = async (saleId: string) => {
+      const [voucher] = await vouchersOf(db, saleId);
+      return { issuedOn: voucher.issuedOn, late: voucher.late };
+    };
+    expect(await issued(inTerm)).toEqual({ issuedOn: "2026-11-10", late: false });
+    expect(await issued(outOfTerm)).toEqual({ issuedOn: "2026-11-13", late: true });
+  });
+
   test("past the grace window, a failed search of another unanswered voucher is noted on it and does not block", async () => {
     const first = await insertCollectedSale(db);
     const second = await otherSale();

@@ -160,7 +160,7 @@ export function IssueAllButton({ count, batch }: { count: number; batch: number 
     <ConfirmAction
       label={`Emitir todas (${count})`}
       title={`¿Emitir ${issued === 1 ? "1 factura C" : `${issued} facturas C`}?`}
-      description={`Se emiten de a una, las más viejas primero${count > batch ? `, hasta ${batch} por vez: quedan ${count - batch} para el próximo clic` : ""}. Una factura autorizada por ARCA no se borra: se anula con una nota de crédito.`}
+      description={`Se emiten de a una: primero las cobradas hace 10 días o menos, de la más vieja a la más nueva, y después las demás${count > batch ? `, hasta ${batch} por vez: quedan ${count - batch} para el próximo clic` : ""}. Una factura autorizada por ARCA no se borra: se anula con una nota de crédito.`}
       confirmLabel={`Sí, emitir ${issued === 1 ? "la factura" : `las ${issued} facturas`}`}
       action={() => issueAllManualInvoicesAction()}
       variant="gold"
@@ -205,7 +205,7 @@ export function DismissCreditButton({ saleId, student, subject }: { saleId: stri
       label="No requiere nota de crédito"
       subject={subject}
       title={`¿${student} no necesita nota de crédito?`}
-      description="La venta sale de «Notas de crédito por emitir» y no vuelve a aparecer por este reembolso o contracargo (por ejemplo, si ganaste la disputa). No se emite nada en ARCA."
+      description="La venta sale de «Notas de crédito por emitir» y no vuelve a aparecer para esta venta, aunque haya otro reembolso o contracargo (por ejemplo, si ganaste la disputa). No se emite nada en ARCA."
       confirmLabel="Sí, no hace falta"
       action={() => dismissCreditNoteAction(saleId)}
     />

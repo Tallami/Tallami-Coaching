@@ -548,6 +548,51 @@ describe("the order in which the panel issues", () => {
     expect(await issuedOn(newer)).toEqual({ issuedOn: "2026-11-12", late: false });
   });
 
+  test("clicking the newer sale of the list first issues the older in-term ones, oldest first, and says so", async () => {
+    // La lista va de la más nueva a la más vieja: tocar de arriba para abajo dejaría fuera de término a las viejas.
+    const outOfTerm = await manualSale("AR", { paidOn: "2026-10-20" });
+    const tenth = await manualSale("AR", { paidOn: "2026-11-10" });
+    const eleventh = await manualSale("AR", { paidOn: "2026-11-11" });
+    const twelfth = await manualSale("AR", { paidOn: "2026-11-12" });
+    const abroad = await manualSale("BR", { paidOn: "2026-11-09" });
+
+    const outcome = await issueManualInvoice(db, emitter(), twelfth, NOW);
+
+    expect(outcome.tone).toBe("ok");
+    expect(outcome.message).toContain("2 facturas más viejas");
+    expect(outcome.message).toContain("00005-00000048");
+    expect(await issuedOn(tenth)).toEqual({ issuedOn: "2026-11-10", late: false });
+    expect(await issuedOn(eleventh)).toEqual({ issuedOn: "2026-11-11", late: false });
+    expect(await issuedOn(twelfth)).toEqual({ issuedOn: "2026-11-12", late: false });
+    // Las que no son de ese caso no se tocan: la de más de 10 días y la del exterior.
+    expect(await vouchersOf(db, outOfTerm)).toEqual([]);
+    expect(await vouchersOf(db, abroad)).toEqual([]);
+  });
+
+  test("clicking the oldest in-term sale issues only that one", async () => {
+    const tenth = await manualSale("AR", { paidOn: "2026-11-10" });
+    const twelfth = await manualSale("AR", { paidOn: "2026-11-12" });
+
+    const outcome = await issueManualInvoice(db, emitter(), tenth, NOW);
+
+    expect(outcome.message).not.toContain("más viejas");
+    expect(await vouchersOf(db, twelfth)).toEqual([]);
+  });
+
+  test("if an older sale is not authorized, the clicked one waits and the message says which one failed", async () => {
+    const tenth = await manualSale("AR", { paidOn: "2026-11-10" });
+    const twelfth = await manualSale("AR", { paidOn: "2026-11-12" });
+    issuer.unavailable = true;
+
+    const outcome = await issueManualInvoice(db, emitter(), twelfth, NOW);
+
+    expect(outcome.tone).toBe("warn");
+    expect(outcome.message).toContain("Lucía Alumna Reservada");
+    expect(outcome.message).toContain("10/11/2026");
+    expect(await vouchersOf(db, twelfth)).toEqual([]);
+    expect(await vouchersOf(db, tenth)).toMatchObject([{ status: "pending" }]);
+  });
+
   test("retrying one voucher first retries the older pending ones", async () => {
     const older = await manualSale("AR", { paidOn: "2026-11-10" });
     const newer = await manualSale("AR", { paidOn: "2026-11-12" });
@@ -668,6 +713,7 @@ describe("what the batch says when it stops", () => {
     expect(outcome.tone).toBe("warn");
     expect(outcome.message).toContain("quedó pendiente");
     expect(outcome.message).toContain("La fecha no sirve.");
+    expect(outcome.message).not.toContain("..");
     expect(outcome.message).toContain("Lucía Alumna Reservada");
   });
 

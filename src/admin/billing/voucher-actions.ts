@@ -35,7 +35,12 @@ import {
   type VoucherRow,
 } from "@/invoicing/vouchers";
 import { InvalidAmountError, formatMoney, parseAmountToMinor } from "@/lib/money";
-import { BINDING_ENVIRONMENTS, ELECTRONIC_INVOICE_MESSAGES, listIssuableSaleIds } from "./invoicing";
+import {
+  BINDING_ENVIRONMENTS,
+  ELECTRONIC_INVOICE_MESSAGES,
+  listIssuableSaleIds,
+  listOlderInTermSales,
+} from "./invoicing";
 import { isLocalCustomer } from "./local-customer";
 import {
   VOUCHER_KIND_LABELS,
@@ -89,9 +94,10 @@ export function maskedReason(reason: string, config: Pick<InvoicingConfig, "cuit
   return cleanErrorText(reason, cuitForms(config.cuit));
 }
 
-/** Por qué un comprobante quedó pendiente, para el aviso. */
+/** Por qué un comprobante quedó pendiente, para el aviso: sin punto final, porque el aviso sigue con el suyo. */
 function reasonOf(row: VoucherRow, config: InvoicingConfig): string {
-  return row.lastError ? maskedReason(row.lastError, config) : "está esperando su turno de emisión";
+  const reason = row.lastError ? maskedReason(row.lastError, config).replace(/[.\s]+$/, "") : "";
+  return reason === "" ? "está esperando su turno de emisión" : reason;
 }
 
 /** Cómo quedó un comprobante recién pedido, como aviso. */
@@ -154,8 +160,51 @@ export async function issueManualInvoice(
   const problem = manualInvoiceProblem(sale, todayInArgentina(now));
   if (problem !== null) return refused(problem);
   await retryPendingVouchers(db, emitter.issuer, emitter.config, now);
+  const first = await issueOlderInTermFirst(db, emitter, sale.paidOn, now);
+  if ("outcome" in first) return first.outcome;
   const row = await invoiceSale(db, emitter.issuer, emitter.config, id, now);
-  return describeVoucher(row, "No pudimos emitir la factura. Probá de nuevo en unos minutos.", emitter.config);
+  const outcome = describeVoucher(row, "No pudimos emitir la factura. Probá de nuevo en unos minutos.", emitter.config);
+  return first.names.length === 0
+    ? outcome
+    : { ...outcome, message: `${olderIssuedMessage(first.names)} ${outcome.message}` };
+}
+
+/** Lo que se dice de las facturas más viejas que salieron antes de la que se tocó. */
+function olderIssuedMessage(names: readonly string[]): string {
+  const shown = names.slice(0, 3).join(", ");
+  const more = names.length > 3 ? " y otras" : "";
+  return `Antes se emitieron ${plural(names.length, "factura más vieja", "facturas más viejas")} (${shown}${more}) para que no salgan con una fecha posterior.`;
+}
+
+/**
+ * Antes de la factura que se tocó salen las de las ventas en término cobradas antes que ella, de la más vieja a la
+ * más nueva: la lista va de la más nueva a la más vieja, y tocar de arriba para abajo dejaría a las viejas con la
+ * fecha de las nuevas y fuera de término. Si una no queda autorizada, se frena: la tocada espera, porque emitirla
+ * dejaría a la vieja con una fecha posterior.
+ */
+async function issueOlderInTermFirst(
+  db: Db,
+  emitter: Emitter,
+  paidOn: string | null,
+  now: Date,
+): Promise<{ names: string[] } | { outcome: PanelOutcome }> {
+  if (paidOn === null) return { names: [] };
+  const older = await listOlderInTermSales(db, now, emitter.config.environment, paidOn);
+  const names: string[] = [];
+  for (const sale of older) {
+    const row = await invoiceSale(db, emitter.issuer, emitter.config, sale.id, now);
+    if (row?.status === "authorized") {
+      names.push(`${sale.student}, cobrada el ${formatDay(sale.paidOn)}`);
+      continue;
+    }
+    const reason = row ? `quedó pendiente: ${reasonOf(row, emitter.config)}` : "no se pudo emitir";
+    return {
+      outcome: warn(
+        `No se emitió la factura de ${sale.student} (cobrada el ${formatDay(sale.paidOn)}): ${reason}. Se frenó acá y no se emitió la que tocaste, para que la más vieja no salga con una fecha posterior. Reintentala desde «Para revisar».`,
+      ),
+    };
+  }
+  return { names };
 }
 
 /** El nombre del alumno de una venta, para decir de cuál se trata. */
@@ -293,7 +342,7 @@ export async function issueCreditNote(
 
 /**
  * Dice que una venta con un reembolso parcial o un contracargo no necesita nota de crédito (por ejemplo, ganó la
- * disputa): sale de «Notas de crédito por emitir» y no vuelve por ese hecho.
+ * disputa): sale de «Notas de crédito por emitir» y no vuelve a aparecer para esa venta (la marca es una por venta).
  */
 export async function dismissCreditNote(
   db: Db,
@@ -306,7 +355,7 @@ export async function dismissCreditNote(
   const [due] = await listCreditsDue(db, emitter.config, id);
   if (!due) return refused("Esta venta no tiene una nota de crédito por emitir: recargá la página.");
   await db.update(sales).set({ creditNoteDismissedAt: now }).where(eq(sales.id, id));
-  return ok(`Listo: ${due.studentName} sale de «Notas de crédito por emitir» y no vuelve por este hecho.`);
+  return ok(`Listo: ${due.studentName} sale de «Notas de crédito por emitir» y no vuelve a aparecer para esta venta.`);
 }
 
 /** El comprobante `voucherId`, si existe. */

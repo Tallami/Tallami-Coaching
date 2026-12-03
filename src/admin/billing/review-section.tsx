@@ -68,9 +68,11 @@ function PendingGroup({ pending }: { pending: readonly PendingVoucherView[] }) {
                     <p className="mt-1 text-[0.9375rem]" data-testid="other-point-of-sale">
                       <span className="font-bold">Punto de venta {voucher.otherPointOfSale}:</span> no es el de la
                       configuración de ahora.{" "}
-                      {voucher.attempted
-                        ? "Ya se le pidió un número a ARCA con ese punto de venta, así que no se mueve solo: para emitirla volvé a ponerlo en la configuración."
-                        : "Como todavía no se le pidió nada a ARCA, al reintentar pasa al punto de venta de ahora."}
+                      {voucher.isCreditNote
+                        ? "Una nota de crédito sale con el punto de venta de su factura: solo se emite con ese punto de venta en la configuración."
+                        : voucher.attempted
+                          ? "Ya se le pidió un número a ARCA con ese punto de venta, así que no se mueve solo: para emitirla volvé a ponerlo en la configuración."
+                          : "Como todavía no se le pidió nada a ARCA, al reintentar pasa al punto de venta de ahora."}
                     </p>
                   ) : null}
                   {voucher.late ? (

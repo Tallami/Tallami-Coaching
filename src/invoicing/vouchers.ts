@@ -18,6 +18,7 @@
 
 import { and, asc, desc, eq, inArray, not, sql, type AnyColumn, type SQL } from "drizzle-orm";
 import { todayInArgentina } from "@/admin/dates";
+import { addDays } from "@/admin/metrics/period";
 import type { Db } from "@/db/client";
 import { electronicVouchers, orders, sales } from "@/db/schema";
 import { isUuid } from "@/db/uuid";
@@ -34,7 +35,7 @@ import {
   type Attempt,
   type Voucher,
 } from "./issuance";
-import { VOUCHER_TYPE_CODES } from "./policy";
+import { SERVICE_DATE_MARGIN_DAYS, VOUCHER_TYPE_CODES } from "./policy";
 
 export type VoucherRow = {
   id: string;
@@ -373,7 +374,16 @@ export async function retryPendingVouchers(
           eq(electronicVouchers.environment, config.environment),
         ),
       )
-      .orderBy(asc(electronicVouchers.issuedOn), asc(electronicVouchers.createdAt), asc(electronicVouchers.id))
+      // Primero las que están en término (cobradas hace 10 días o menos), de la fecha de cobro más vieja a la más
+      // nueva, y al final las demás: una fuera de término sale con la fecha de hoy, y ARCA no deja que las que le
+      // siguen lleven una anterior. La fecha provisional (`issuedOn`) no sirve para ordenar: es la del día en que
+      // se anotó.
+      .orderBy(
+        sql`case when ${electronicVouchers.serviceFrom} >= ${addDays(todayInArgentina(now), -SERVICE_DATE_MARGIN_DAYS)} then 0 else 1 end`,
+        asc(electronicVouchers.serviceFrom),
+        asc(electronicVouchers.createdAt),
+        asc(electronicVouchers.id),
+      )
       .limit(RETRY_BATCH);
     for (const { id } of pending) {
       const attempt = await issueWithTurn(db, issuer, config, id, now);

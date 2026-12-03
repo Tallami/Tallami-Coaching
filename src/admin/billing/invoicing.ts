@@ -23,7 +23,7 @@ import {
   markNotRequiredSchema,
 } from "@/admin/billing/schema";
 import { INCOME_STATUSES, type InvoiceType } from "@/admin/catalog";
-import { todayInArgentina } from "@/admin/dates";
+import { formatDay, todayInArgentina } from "@/admin/dates";
 import { fieldErrorsOf } from "@/admin/form-errors";
 import { LOCAL_COUNTRY } from "@/admin/billing/local-customer";
 import { addDays } from "@/admin/metrics/period";
@@ -102,8 +102,12 @@ export const ELECTRONIC_INVOICE_MESSAGES = {
  * ya maneja ese rechazo lo sigue manejando.
  */
 export class ElectronicInvoiceError extends InvoiceNotAllowedError {
-  constructor(readonly state: "authorized" | "pending") {
-    super(1, ELECTRONIC_INVOICE_MESSAGES[state]);
+  /** `which` dice de qué venta se trata (el alumno y el día de cobro), si se sabe. */
+  constructor(
+    readonly state: "authorized" | "pending",
+    which: string = "",
+  ) {
+    super(1, which === "" ? ELECTRONIC_INVOICE_MESSAGES[state] : `${ELECTRONIC_INVOICE_MESSAGES[state]} ${which}`);
     this.name = "ElectronicInvoiceError";
   }
 }
@@ -118,8 +122,10 @@ export const BINDING_ENVIRONMENTS: readonly ArcaEnvironment[] = ["produccion", "
 /** Tira `ElectronicInvoiceError` si alguna de las ventas tiene su factura electrónica de producción o local. */
 async function assertNoElectronicInvoice(db: Db, ids: readonly string[]): Promise<void> {
   const found = await db
-    .select({ status: electronicVouchers.status })
+    .select({ status: electronicVouchers.status, student: customers.name, paidOn: sales.paidOn })
     .from(electronicVouchers)
+    .innerJoin(sales, eq(sales.id, electronicVouchers.saleId))
+    .innerJoin(customers, eq(customers.id, sales.customerId))
     .where(
       and(
         inArray(electronicVouchers.saleId, [...ids]),
@@ -127,8 +133,14 @@ async function assertNoElectronicInvoice(db: Db, ids: readonly string[]): Promis
         eq(electronicVouchers.kind, "invoice"),
       ),
     );
-  if (found.some((voucher) => voucher.status === "authorized")) throw new ElectronicInvoiceError("authorized");
-  if (found.length > 0) throw new ElectronicInvoiceError("pending");
+  const state = found.some((voucher) => voucher.status === "authorized") ? "authorized" : "pending";
+  const offending = found.filter((voucher) => voucher.status === state);
+  if (offending.length === 0) return;
+  const named = offending
+    .slice(0, MAX_NAMED_REJECTIONS)
+    .map((voucher) => `${voucher.student}${voucher.paidOn ? ` (cobrada el ${formatDay(voucher.paidOn)})` : ""}`);
+  const more = offending.length > named.length ? " y otras" : "";
+  throw new ElectronicInvoiceError(state, `${offending.length === 1 ? "Venta" : "Ventas"}: ${named.join("; ")}${more}.`);
 }
 
 /** Qué queda escrito en las ventas marcadas. */
@@ -370,4 +382,33 @@ export async function listIssuableSaleIds(
     db.select({ total: count() }).from(sales).innerJoin(customers, eq(sales.customerId, customers.id)).where(where),
   ]);
   return { ids: rows.map((row) => row.id), total: counted?.total ?? 0 };
+}
+
+/**
+ * Las ventas que se pueden emitir de una vez (como en `listIssuableSaleIds`) que están en término y se cobraron
+ * antes que `paidOn`, de la más vieja a la más nueva, con el alumno y el día de cobro para decir cuáles son. Son las
+ * que tienen que salir antes que la de `paidOn`: si no, ARCA las dejaría con la fecha de la que salió primero.
+ */
+export async function listOlderInTermSales(
+  db: Db,
+  now: Date,
+  environment: ArcaEnvironment,
+  paidOn: string,
+): Promise<Array<{ id: string; student: string; paidOn: string }>> {
+  const today = todayInArgentina(now);
+  const rows = await db
+    .select({ id: sales.id, student: customers.name, paidOn: sales.paidOn })
+    .from(sales)
+    .innerJoin(customers, eq(sales.customerId, customers.id))
+    .where(
+      and(
+        uninvoicedCondition(today, true),
+        hasLocalCustomer,
+        sql`not exists (select 1 from ${electronicVouchers} where ${electronicVouchers.saleId} = ${sales.id}
+          and ${electronicVouchers.kind} = 'invoice' and ${electronicVouchers.environment} = ${environment})`,
+        sql`${sales.paidOn} >= ${addDays(today, -SERVICE_DATE_MARGIN_DAYS)} and ${sales.paidOn} < ${paidOn}`,
+      ),
+    )
+    .orderBy(asc(sales.paidOn), asc(sales.createdAt), asc(sales.id));
+  return rows.flatMap((row) => (row.paidOn === null ? [] : [{ ...row, paidOn: row.paidOn }]));
 }

@@ -103,6 +103,20 @@ async function refusalsOf(request: APIRequestContext, amountArsMinor: number): P
   return refused.filter((attempt) => attempt.amountArsMinor === amountArsMinor).length;
 }
 
+/** Espera a que ARCA tenga `count` notas de crédito de esa factura, pidiendo la tarea diaria mientras tanto (el turno puede estar tomado). */
+async function waitForCreditNotes(request: APIRequestContext, invoiceNumber: number, count: number): Promise<void> {
+  await expect
+    .poll(
+      async () => {
+        const notes = await creditNotesOf(request, invoiceNumber);
+        if (notes.length < count) await runDailyTask(request);
+        return notes.length;
+      },
+      { timeout: 60_000 },
+    )
+    .toBe(count);
+}
+
 /** Corre `run` con ARCA rechazando ese importe, y lo vuelve a la normalidad pase lo que pase. */
 async function whileArcaRefuses<T>(request: APIRequestContext, amountArsMinor: number, run: () => Promise<T>): Promise<T> {
   await refuseArcaFor(request, amountArsMinor, UNTIL_RESTORED);
@@ -533,19 +547,22 @@ test("a collected sale of a student from Argentina gets its Factura C from the l
 
     // La de Argentina se emite con un botón, y no se puede emitir dos veces.
     await argentineRow.getByRole("button", { name: /^Emitir factura C/ }).click();
-    const done = feedback(panel.page, /Factura C \d{5}-\d{8} emitida en ARCA\./);
-    await expect(done).toBeVisible();
-    const [, number] = /\d{5}-(\d{8})/.exec((await done.innerText()) ?? "") ?? [];
-    expect(await invoicesNumbered(panel.page.request, Number(number))).toMatchObject([{ amountArsMinor: 6_000_000 }]);
-    await expect(argentineRow).toHaveCount(0);
+    // Con otro pago a la vez el turno de emisión puede estar tomado: queda pendiente y la tarea diaria la emite.
+    await expect(feedback(panel.page, /emitida en ARCA|pendiente en ARCA/)).toBeVisible();
     await panel.page.goto("/admin/ventas?q=" + encodeURIComponent(argentine));
     await panel.page.getByRole("row").filter({ hasText: argentine }).getByRole("link", { name: argentine }).click();
+    await expect(panel.page).toHaveURL(/\/admin\/ventas\/[0-9a-f-]{36}$/);
+    const saleId = new URL(panel.page.url()).pathname.split("/").pop() ?? "";
+    const number = await invoiceNumberOf(panel.page, panel.page.request, saleId);
+    expect(await invoicesNumbered(panel.page.request, number)).toMatchObject([{ amountArsMinor: 6_000_000 }]);
     const invoice = panel.page.getByTestId("invoice-panel");
     await expect(invoice).toContainText("Facturada");
     await expect(invoice).toContainText("Factura C");
     // Una factura electrónica no se deshace desde la ficha.
     await expect(invoice.getByRole("button", { name: "Volver a pendiente" })).toHaveCount(0);
-    expect(await invoicesNumbered(panel.page.request, Number(number))).toHaveLength(1);
+    expect(await invoicesNumbered(panel.page.request, number)).toHaveLength(1);
+    await openBilling(panel.page);
+    await expect(argentineRow).toHaveCount(0);
 
     // La Factura E de la brasileña se anota a mano, como siempre.
     await openBilling(panel.page);
@@ -603,7 +620,11 @@ test("a partial refund shows its credit note to issue: the amount is asked, wron
     // Con un monto válido sale la nota, por ese monto y asociada a la factura.
     await amountField.fill("1.000,50");
     await issue.click();
-    await expect(feedback(panel.page, /Nota de crédito C \d{5}-\d{8} emitida por \$ 1\.000,50\./)).toBeVisible();
+    await expect(
+      feedback(panel.page, /Nota de crédito C \d{5}-\d{8} emitida por \$ 1\.000,50\.|Nota de crédito C pendiente en ARCA/),
+    ).toBeVisible();
+    // Si otro cobro tenía el turno, la nota quedó pendiente: la tarea diaria (como el cron) la emite.
+    await waitForCreditNotes(page.request, number, 1);
     const [note, ...others] = await creditNotesOf(page.request, number);
     expect(others).toEqual([]);
     expect(note).toMatchObject({ amountArsMinor: 100_050, associated: { kind: "invoice", number } });
@@ -649,7 +670,8 @@ test("a chargeback shows its credit note to issue for the total, with a confirma
     await expectAccessible(panel.page, "contracargo con el diálogo abierto");
     await dialog.getByRole("button", { name: "Sí, emitir la nota de crédito" }).click();
 
-    await expect(feedback(panel.page, /Nota de crédito C \d{5}-\d{8} emitida/)).toBeVisible();
+    await expect(feedback(panel.page, /Nota de crédito C \d{5}-\d{8} emitida|Nota de crédito C pendiente en ARCA/)).toBeVisible();
+    await waitForCreditNotes(page.request, number, 1);
     const notes = await creditNotesOf(page.request, number);
     expect(notes).toHaveLength(1);
     expect(notes[0].amountArsMinor).toBe(VOD_ARS_MINOR);
@@ -739,7 +761,7 @@ test("a chargeback Tallami does not need a credit note for leaves the list with 
     await expect(dialog).toBeVisible();
     await dialog.getByRole("button", { name: "Sí, no hace falta" }).click();
 
-    await expect(feedback(panel.page, "no vuelve por este hecho")).toBeVisible();
+    await expect(feedback(panel.page, "no vuelve a aparecer para esta venta")).toBeVisible();
     await expect(credit()).toHaveCount(0);
     await openBilling(panel.page);
     await expect(credit()).toHaveCount(0);

@@ -255,7 +255,8 @@ async function saveAttempt(db: Db, row: Voucher, request: VoucherRequest, late: 
       // El intento empieza sin el error del anterior: si este se corta, no queda un motivo viejo.
       lastError: null,
     })
-    .where(stillPending(row.id))
+    // Solo si sigue en el punto de venta con que se armó el pedido: otro pudo moverla mientras tanto.
+    .where(and(stillPending(row.id), eq(electronicVouchers.pointOfSale, row.pointOfSale)))
     .returning();
   return saved;
 }
@@ -502,7 +503,11 @@ async function requestAuthorization(
     ...(associated ? { associated } : {}),
   };
   const attempted = await saveAttempt(db, row, request, late);
-  if (!attempted) return { row: await current(db, row.id), outcome: "authorized" };
+  if (!attempted) {
+    // Ya no está pendiente (lo terminó otro) o lo movieron de punto de venta: no se pide nada.
+    const found = await current(db, row.id);
+    return { row: found, outcome: found.status === "authorized" ? "authorized" : "pending" };
+  }
   let authorized: AuthorizedVoucher;
   try {
     authorized = await issuer.authorize(request);
@@ -522,12 +527,17 @@ async function issueUnderTurn(
   id: string,
   now: Date,
 ): Promise<Attempt> {
-  const [row] = await db
+  const [counted] = await db
     .update(electronicVouchers)
     .set({ attempts: sql`${electronicVouchers.attempts} + 1` })
     .where(stillPending(id))
     .returning();
-  if (!row) return { row: await current(db, id), outcome: "authorized" };
+  if (!counted) return { row: await current(db, id), outcome: "authorized" };
+  const row = await movedToConfiguredPointOfSale(db, config, counted);
+  // Si otro lo movió a un punto de venta que no es de esta configuración, no se pide nada.
+  if (row.environment !== config.environment || row.pointOfSale !== config.pointOfSale) {
+    return { row, outcome: "pending" };
+  }
   const previous = unanswered(row);
   if (previous) {
     const settlement = await settleAttempt(db, issuer, config, previous);
@@ -543,14 +553,19 @@ async function issueUnderTurn(
  * ahora: todavía no existe nada en ARCA con el otro. Una que ya se intentó se queda donde está: ARCA pudo haberla
  * autorizado con ese punto de venta. Devuelve la fila como quedó.
  */
-async function movedToConfiguredPointOfSale(db: Db, config: InvoicingConfig, row: Voucher): Promise<Voucher> {
-  const isMisplaced =
+function isMisplaced(row: Voucher, config: InvoicingConfig): boolean {
+  return (
     row.kind === "invoice" &&
     row.environment === config.environment &&
     row.pointOfSale !== config.pointOfSale &&
     row.number === null &&
-    row.attemptStartedAt === null;
-  if (!isMisplaced) return row;
+    row.attemptStartedAt === null
+  );
+}
+
+/** Con el turno tomado: así dos procesos con configuraciones distintas no se la pasan de uno a otro punto de venta. */
+async function movedToConfiguredPointOfSale(db: Db, config: InvoicingConfig, row: Voucher): Promise<Voucher> {
+  if (!isMisplaced(row, config)) return row;
   const [moved] = await db
     .update(electronicVouchers)
     .set({ pointOfSale: config.pointOfSale })
@@ -569,11 +584,11 @@ export async function issueWithTurn(
   id: string,
   now: Date,
 ): Promise<Attempt> {
-  let row = await current(db, id);
+  const row = await current(db, id);
   if (row.status === "authorized") return { row, outcome: "authorized" };
-  row = await movedToConfiguredPointOfSale(db, config, row);
-  // Un comprobante de otro ambiente o punto de venta no se pide con esta configuración.
-  const isOurs = row.environment === config.environment && row.pointOfSale === config.pointOfSale;
+  // Un comprobante de otro ambiente o punto de venta no se pide con esta configuración, salvo una factura que
+  // nunca se pidió: esa pasa al punto de venta de ahora, pero recién con el turno tomado.
+  const isOurs = row.environment === config.environment && (row.pointOfSale === config.pointOfSale || isMisplaced(row, config));
   if (!isOurs) return { row, outcome: "pending" };
   const holder = randomUUID();
   if (!(await takeTurn(db, holder))) return { row, outcome: "busy" };

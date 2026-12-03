@@ -122,6 +122,7 @@ describe("to review", () => {
             late: true,
             otherPointOfSale: null,
             attempted: false,
+            isCreditNote: false,
           },
         ],
       }),
@@ -364,6 +365,7 @@ describe("the page with no income, and the messages about what is left", () => {
     late: false,
     otherPointOfSale: null,
     attempted: false,
+    isCreditNote: true,
   };
 
   test("with the invoicing on, the review and the issued vouchers show even without income; only the summary is the invitation", () => {
@@ -386,12 +388,17 @@ describe("the page with no income, and the messages about what is left", () => {
   });
 
   test("a voucher of another point of sale says so, and whether it can move", () => {
-    const moved = render(emptyView({ pending: [{ ...pending, otherPointOfSale: 4 }] }));
-    const stuck = render(emptyView({ pending: [{ ...pending, otherPointOfSale: 4, attempted: true }] }));
+    const invoice = { ...pending, kindLabel: "Factura C", isCreditNote: false, otherPointOfSale: 4 };
+    const moved = render(emptyView({ pending: [invoice] }));
+    const stuck = render(emptyView({ pending: [{ ...invoice, attempted: true }] }));
+    // Una nota de crédito nunca se mueve: sale con el punto de venta de su factura.
+    const note = render(emptyView({ pending: [{ ...pending, otherPointOfSale: 4 }] }));
 
     expect(moved).toContain("Punto de venta 4:");
     expect(moved).toContain("pasa al punto de venta de ahora");
     expect(stuck).toContain("no se mueve solo");
+    expect(note).toContain("sale con el punto de venta de su factura");
+    expect(note).not.toContain("pasa al punto de venta de ahora");
   });
 
   test("sharing a test voucher warns in the dialog; sharing a real one does not", () => {
@@ -402,6 +409,32 @@ describe("the page with no income, and the messages about what is left", () => {
     expect(real).not.toContain("comprobante de prueba: no vale ante ARCA");
     // El diálogo dice de qué comprobante y de qué alumno se trata.
     expect(real).toContain("¿Compartir Factura C 00005-00000046 de Gabi Devuelta con el alumno?");
+  });
+
+  test("the texts say what really happens: the batch order and that a dismissal is for the sale", () => {
+    const markup = render(
+      emptyView({
+        issuableCount: 2,
+        creditsDue: [
+          {
+            saleId: "0b1f1f64-7c5c-4a43-9d4c-3f6a3a2f1b40",
+            cause: "charged_back",
+            student: "Hugo",
+            item: "Plan de juego",
+            invoice: "Factura C 00005-00000046",
+            invoiceAmount: "$ 67.500,00",
+            credited: "$ 0,00",
+            creditedMinor: 0,
+            remaining: "$ 67.500,00",
+          },
+        ],
+      }),
+    );
+
+    expect(markup).toContain("primero las cobradas hace 10 días o menos, de la más vieja a la más nueva");
+    expect(markup).not.toContain("las más viejas primero");
+    expect(markup).toContain("no vuelve a aparecer para esta venta");
+    expect(markup).not.toContain("por este reembolso o contracargo");
   });
 
   test("the live region of the notices is in the page from the start, not hidden", () => {
