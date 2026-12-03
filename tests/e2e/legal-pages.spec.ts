@@ -32,14 +32,14 @@ const SITE_NAME = "Tallami Coaching";
 const SPANISH_FAQ = [
   ["¿Cómo compro?", "Elegís el servicio y entrás con Discord o Google. Confirmás el precio y pagás en Mercado Pago. Tu compra aparece en el Portal de alumnos cuando se confirma el pago."],
   ["¿Qué pasa después de pagar?", "Te escribo por el chat de tu portal para coordinar. Todo lo que te entrego queda guardado ahí."],
-  ["¿Cómo pago desde mi país?", "Por ahora se paga con Mercado Pago, desde Argentina. Si estás en otro país, escribime y vemos cómo hacerlo."],
+  ["¿Cómo pago desde mi país?", "Por ahora se paga con Mercado Pago, desde Argentina. Si estás en otro país, se paga por PayPal: escribime y lo coordinamos."],
   ["¿Por qué veo dólares y pesos?", "El precio se fija en dólares. En Argentina pagás en pesos y ves el monto exacto antes de confirmar."],
-  ["¿Puedo entrenar si tengo menos de 18 años?", "Sí, desde los 13. El pago lo hace un adulto responsable, y la sesión es con vos."],
+  ["¿Puedo entrenar si tengo menos de 18 años?", "Sí, desde los 13. Necesitás el permiso de tus padres, y la sesión es con vos."],
   ["¿Cómo agendo la sesión?", "Coordinamos día y hora por el chat de tu portal. Para hablar en vivo te paso mi Discord."],
   ["¿Qué te mando para un VOD review?", "Si es offline, pegás los códigos de replay en tu compra, en el portal, y veo las partidas en el juego. Si es en vivo, las vemos juntos en la sesión."],
   ["¿Cuándo recibo mi VOD review?", "El de 3 partidas, en 72 horas desde que me pasás los códigos. El de torneo completo, en 96 horas. El video queda en tu portal."],
-  ["¿Y si no puedo ir a la sesión?", "Avisame con 24 horas y la cambiamos sin costo. Si no avisás y pasan 15 minutos del inicio, la sesión cuenta como usada. Si el que falta soy yo, elegís otra fecha o te devuelvo todo."],
-  ["¿Me puedo arrepentir de la compra?", "Sí. Tenés 10 días desde la compra para pedir el reembolso, salvo que ya te haya entregado el servicio. Usá el Botón de arrepentimiento, al pie de la página. Te devuelvo por Mercado Pago lo que pagaste en pesos."],
+  ["¿Y si no puedo ir a la sesión?", "Avisame con 24 horas y la cambiamos sin costo. Si no avisás y pasan 15 minutos del inicio, la sesión cuenta como usada. Si el que falta soy yo, elegís otra sesión o te devuelvo todo. Hay excepciones: si te arrepentís dentro de los 10 días, una sesión que no hiciste no cuenta como usada; si se te corta internet o tenés una urgencia y me avisás ese mismo día, la reprogramamos gratis; y un cambio con menos de 24 horas de aviso es gratis una vez por compra (el segundo cuenta como usado)."],
+  ["¿Me puedo arrepentir de la compra?", "Sí. Tenés 10 días desde la compra para pedir el reembolso, salvo que ya hayas usado el servicio: el análisis o el plan ya está en tu portal, o la sesión en vivo ya empezó. Usá el BOTÓN DE ARREPENTIMIENTO, al pie de la página. Te devuelvo por Mercado Pago lo que pagaste en pesos. Pasados los 10 días, si todavía no empecé el trabajo, podés pedir la baja con el BOTÓN DE BAJA DE SERVICIO y te devuelvo todo. Si a los 120 días tu compra sigue sin usar, te aviso, y si a los 150 días sigue sin usar, te devuelvo todo."],
   ["¿Me garantizás resultados?", "No. Te doy análisis y un plan de trabajo, pero el resultado depende de tu juego y de cada torneo. Los resultados de esta web son de jugadores con los que trabajé."],
   ["¿Cómo entro a la Temporada Pro?", "Mandás una aplicación corta y hablamos. Si encajamos, te paso un link de pago."],
   ["¿Cómo te contacto?", "Desde el formulario de contacto, de lunes a viernes de 10 a 18, hora de Argentina."],
@@ -153,12 +153,12 @@ test("the FAQ of /es has the thirteen questions of the design, in order", async 
   await expect(items.locator("p")).toHaveText(SPANISH_FAQ.map(([, answer]) => answer));
 });
 
-test("/es no longer promises Pix, PayPal, crypto, a Discord role or a booking link", async ({ page }) => {
+test("/es no longer promises Pix, crypto, a Discord role or a booking link", async ({ page }) => {
   await page.goto("/es");
   // `textContent` también lee las respuestas cerradas de las preguntas frecuentes.
   const text = (await page.locator("body").textContent()) ?? "";
 
-  for (const promise of [/\bPix\b/, /PayPal/, /\bcripto\b/i, /rol en Discord/, /link que te llega/]) {
+  for (const promise of [/\bPix\b/, /\bcripto\b/i, /rol en Discord/, /link que te llega/]) {
     expect(text).not.toMatch(promise);
   }
   await expect(page.locator("#services")).toContainText(es.Services.payments);
@@ -174,3 +174,106 @@ test("the privacy checkbox of the Temporada Pro application links the privacy po
 function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
+
+// La barra fina de arriba (los dos botones de la norma) y los demás avisos de consumo.
+
+const BAR_PAGES = ["", "/comprar/vod-3-partidas", "/portal", "/terminos", "/reembolsos", "/privacidad", "/contacto", "/temporada-pro", "/arrepentimiento", "/baja"] as const;
+const VIEWPORTS = [
+  { name: "phone", width: 375, height: 812 },
+  { name: "desktop", width: 1440, height: 900 },
+] as const;
+const ADHESION = "Contratos de adhesión - Ley N° 24.240 de Defensa del Consumidor";
+
+for (const locale of LOCALES) {
+  for (const viewport of VIEWPORTS) {
+    test(`the two consumer buttons are on screen without scrolling on every public page of /${locale} (${viewport.name})`, async ({ page }) => {
+      await page.setViewportSize({ width: viewport.width, height: viewport.height });
+
+      for (const path of BAR_PAGES) {
+        await page.goto(`/${locale}${path}`);
+        const bar = page.getByRole("navigation", { name: CATALOGS[locale].Footer.consumerLinks });
+        const withdrawal = bar.getByRole("link", { name: "BOTÓN DE ARREPENTIMIENTO", exact: true });
+        const cancellation = bar.getByRole("link", { name: "BOTÓN DE BAJA DE SERVICIO", exact: true });
+
+        await expect(withdrawal, path).toBeInViewport({ ratio: 1 });
+        await expect(cancellation, path).toBeInViewport({ ratio: 1 });
+        await expect(withdrawal, path).toHaveAttribute("href", `/${locale}/arrepentimiento`);
+        await expect(cancellation, path).toHaveAttribute("href", `/${locale}/baja`);
+        // Siguen también en el pie.
+        const footer = page.getByRole("contentinfo");
+        await expect(footer.getByRole("link", { name: "BOTÓN DE ARREPENTIMIENTO", exact: true }), path).toHaveCount(1);
+        await expect(footer.getByRole("link", { name: "BOTÓN DE BAJA DE SERVICIO", exact: true }), path).toHaveCount(1);
+        // Nada se corta hacia el costado.
+        const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+        expect(overflow, path).toBeLessThanOrEqual(0);
+      }
+    });
+  }
+}
+
+test("the bar sits above the header of the home and does not cover it or its buttons", async ({ page }) => {
+  for (const { width, height } of VIEWPORTS) {
+    await page.setViewportSize({ width, height });
+    await page.goto("/es");
+    const bar = await page.getByRole("navigation", { name: es.Footer.consumerLinks }).boundingBox();
+    const header = await page.getByRole("banner").boundingBox();
+    const book = page.getByRole("banner").getByRole("link", { name: es.Header.book });
+
+    expect(bar!.y + bar!.height, `${width}`).toBeLessThanOrEqual(header!.y + 1);
+    expect(bar!.height, `${width}`).toBeLessThanOrEqual(64);
+    // El botón de reservar recibe el toque: nada lo tapa.
+    const box = await book.boundingBox();
+    const covered = await page.evaluate(
+      ({ x, y }) => document.elementFromPoint(x, y)?.closest("a")?.textContent ?? "",
+      { x: box!.x + box!.width / 2, y: box!.y + box!.height / 2 },
+    );
+    expect(covered, `${width}`).toBe(es.Header.book);
+  }
+});
+
+test("the home shows the link to the contratos de adhesión near the services, and the footer too, both to the terms", async ({ page }) => {
+  for (const locale of LOCALES) {
+    await page.goto(`/${locale}`);
+
+    const inServices = page.locator("#services").getByRole("link", { name: ADHESION, exact: true });
+    await expect(inServices).toBeVisible();
+    await expect(inServices).toHaveAttribute("href", `/${locale}/terminos`);
+    const inFooter = page.getByRole("contentinfo").getByRole("link", { name: ADHESION, exact: true });
+    await expect(inFooter).toHaveAttribute("href", `/${locale}/terminos`);
+  }
+});
+
+test("the full Epic notice is in the footer and in the terms, in each language", async ({ page }) => {
+  for (const locale of LOCALES) {
+    await page.goto(`/${locale}`);
+    await expect(page.getByRole("contentinfo")).toContainText(CATALOGS[locale].Footer.epic);
+    await page.goto(`/${locale}/terminos`);
+    await expect(page.locator("main")).toContainText(CATALOGS[locale].Footer.epic);
+  }
+});
+
+test("the contact page names the area in charge next to the business hours", async ({ page }) => {
+  for (const locale of LOCALES) {
+    await page.goto(`/${locale}/contacto`);
+    const hours = page.locator("main p", { hasText: CATALOGS[locale].SiteRequests.contact.hoursLabel });
+
+    await expect(hours).toContainText(CATALOGS[locale].SiteRequests.contact.area);
+  }
+});
+
+test("the home and the purchase screen have no serious axe violations with the new bar, on a phone and on a wide screen", async ({ page }) => {
+  for (const { width, height } of VIEWPORTS) {
+    await page.setViewportSize({ width, height });
+    for (const path of ["/es", "/es/comprar/vod-3-partidas", "/pt", "/en"]) {
+      await page.goto(path);
+      expect(await blockingViolations(page), `${path} ${width}`).toEqual([]);
+    }
+  }
+});
+
+test("the public pages stay prerendered with the bar", async ({ request }) => {
+  for (const path of ["/es", "/pt/terminos", "/en/contacto", "/es/arrepentimiento"]) {
+    const response = await request.get(path);
+    expect(response.headers()["x-nextjs-prerender"], path).toContain("1");
+  }
+});

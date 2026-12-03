@@ -6,7 +6,7 @@ import { orders, portalAccounts, sales } from "@/db/schema";
 import { invoicingAfterPayment } from "@/invoicing/after-payment";
 import { SITE_URL } from "@/lib/site-url";
 import { getPaymentAvailability } from "@/payments/availability";
-import { reconcileOrder, startCheckout } from "@/payments/checkout";
+import { CHECKOUT_ERROR_REASONS, checkoutErrorFrom, reconcileOrder, startCheckout } from "@/payments/checkout";
 import { notifyPaymentOutcome } from "@/payments/emails";
 import { accountOrderState, cancelOrder, createOrder, orderForAccount, orderProgress } from "@/payments/orders";
 import { savePesosPerDollar } from "@/payments/pricing";
@@ -70,7 +70,6 @@ function checkout(client: PaymentProviderClient, overrides: Partial<Parameters<t
     {
       account,
       item: "vodRecorded",
-      adultConfirmed: true,
       shownArsMinor: VOD_ARS_MINOR,
       linkToken: null,
       locale: "es",
@@ -136,7 +135,8 @@ describe("startCheckout", () => {
       status: "created",
       locale: "es",
     });
-    expect(order.adultConfirmedAt).toEqual(NOW);
+    // Nadie confirma la edad: el sitio no controla quién paga, y el pedido lo dice con un nulo.
+    expect(order.adultConfirmedAt).toBeNull();
     expect(order.expiresAt).toEqual(ONE_HOUR_LATER);
   });
 
@@ -185,14 +185,18 @@ describe("startCheckout", () => {
     expect(requestSentTo(client).payerEmail).toBeNull();
   });
 
-  test("without the box ticked: `adult`, no order and nothing sent to Mercado Pago", async () => {
+  test("there is no `adult` reason any more: nothing has to be ticked to pay", () => {
+    expect(CHECKOUT_ERROR_REASONS).toEqual(["price-changed", "unavailable", "link-invalid", "provider"]);
+    expect(checkoutErrorFrom("adult")).toBeNull();
+  });
+
+  test("an old form that still sends the box is ignored: the order is made all the same, without a confirmation", async () => {
     const client = fakeClient();
 
-    const result = await checkout(client, { adultConfirmed: false });
+    const result = await checkout(client, { adultConfirmed: true } as Partial<Parameters<typeof startCheckout>[2]>);
 
-    expect(result).toEqual({ kind: "error", reason: "adult" });
-    expect(await allOrders()).toEqual([]);
-    expect(client.createCheckout).not.toHaveBeenCalled();
+    expect(result.kind).toBe("redirect");
+    expect((await allOrders())[0].adultConfirmedAt).toBeNull();
   });
 
   test("an amount that is not the one of today: `price-changed`, no order and nothing sent to Mercado Pago", async () => {
@@ -249,7 +253,6 @@ describe("startCheckout", () => {
       {
         account: (await getAccount(empty, id)) as PortalAccount,
         item: "vodRecorded",
-        adultConfirmed: true,
         shownArsMinor: VOD_ARS_MINOR,
         linkToken: null,
         locale: "es",
@@ -301,7 +304,6 @@ describe("startCheckout", () => {
       {
         account,
         item: "vodRecorded",
-        adultConfirmed: true,
         shownArsMinor: VOD_ARS_MINOR,
         linkToken: null,
         locale: "es",

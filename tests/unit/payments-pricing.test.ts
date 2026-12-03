@@ -101,3 +101,32 @@ describe("PricePair", () => {
     expect(html).not.toContain("ARS");
   });
 });
+
+describe("PricePair, price without national taxes", () => {
+  test("shows under the pesos the same amount with the legal label, in smaller type", () => {
+    const html = renderToStaticMarkup(
+      createElement(PricePair, { priceUsd: 30, rate: "1500.0000", locale: "es", className: "a" }),
+    );
+
+    expect(html).toContain('data-testid="price-no-taxes"');
+    expect(html).toMatch(/PRECIO SIN IMPUESTOS NACIONALES[^<]*(?:<[^>]+>)*[^<]*ARS 45\.000/);
+    expect(html.indexOf("price-ars")).toBeLessThan(html.indexOf("price-no-taxes"));
+  });
+
+  test("the label is the Spanish one in every language, and the amount follows the language", () => {
+    const html = renderToStaticMarkup(
+      createElement(PricePair, { priceUsd: 30, rate: "1500.0000", locale: "en", className: "a" }),
+    );
+
+    expect(html).toContain("PRECIO SIN IMPUESTOS NACIONALES");
+    expect(html).toContain("ARS 45,000");
+  });
+
+  test("without a rate there are no pesos and no note", () => {
+    const html = renderToStaticMarkup(
+      createElement(PricePair, { priceUsd: 30, rate: null, locale: "es", className: "a" }),
+    );
+
+    expect(html).not.toContain("IMPUESTOS");
+  });
+});

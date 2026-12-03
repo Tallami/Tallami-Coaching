@@ -43,8 +43,8 @@
   },
   "Services": {
     "title": "Serviços e preços",
-    "payments": "Preços em dólares e em pesos. Por enquanto o pagamento é com Mercado Pago, da Argentina. Está em outro país? Me escreva.",
-    "minors": "Tem menos de 18 anos? Você pode treinar do mesmo jeito: o pagamento é feito por um adulto responsável.",
+    "payments": "Preços em dólares e em pesos. Por enquanto o pagamento é com Mercado Pago, da Argentina. Está em outro país? O pagamento é por PayPal: me escreva e combinamos.",
+    "minors": "Tem menos de 18 anos? Você pode treinar do mesmo jeito, com a permissão dos seus pais.",
     "tip": "Primeira vez? Comece com um VOD review de 3 partidas.",
     "items": {
       "vodRecorded": {
@@ -109,7 +109,7 @@
       },
       "payment": {
         "question": "Como pago do meu país?",
-        "answer": "Por enquanto o pagamento é com Mercado Pago, da Argentina. Se você está em outro país, me escreva e vemos como fazer."
+        "answer": "Por enquanto o pagamento é com Mercado Pago, da Argentina. Se você está em outro país, o pagamento é por PayPal: me escreva e combinamos."
       },
       "currencies": {
         "question": "Por que vejo dólares e pesos?",
@@ -117,7 +117,7 @@
       },
       "minors": {
         "question": "Posso treinar se eu tiver menos de 18 anos?",
-        "answer": "Sim, a partir dos 13. O pagamento é feito por um adulto responsável, e a sessão é com você."
+        "answer": "Sim, a partir dos 13. Você precisa da permissão dos seus pais, e a sessão é com você."
       },
       "schedule": {
         "question": "Como agendo a sessão?",
@@ -133,11 +133,11 @@
       },
       "missedSession": {
         "question": "E se eu não puder ir à sessão?",
-        "answer": "Me avise com 24 horas de antecedência e remarcamos sem custo. Se você não avisar e passarem 15 minutos do início, a sessão conta como usada. Se quem faltar for eu, você escolhe outra data ou eu devolvo tudo."
+        "answer": "Me avise com 24 horas de antecedência e remarcamos sem custo. Se você não avisar e passarem 15 minutos do início, a sessão conta como usada. Se quem faltar for eu, você escolhe outra sessão ou eu devolvo tudo. Há exceções: se você se arrepender dentro dos 10 dias, uma sessão que você não fez não conta como usada; se a sua internet cair ou você tiver uma urgência e me avisar no mesmo dia, remarcamos de graça; e uma troca com menos de 24 horas de aviso é gratuita uma vez por compra (a segunda conta como usada)."
       },
       "withdrawal": {
         "question": "Posso desistir da compra?",
-        "answer": "Sim. Você tem 10 dias a partir da compra para pedir o reembolso, a menos que eu já tenha entregado o serviço. Use o BOTÓN DE ARREPENTIMIENTO, no rodapé da página. Eu devolvo pelo Mercado Pago o que você pagou em pesos."
+        "answer": "Sim. Você tem 10 dias a partir da compra para pedir o reembolso, a menos que você já tenha usado o serviço: a análise ou o plano já está no seu portal, ou a sessão ao vivo já começou. Use o BOTÓN DE ARREPENTIMIENTO, no rodapé da página. Eu devolvo pelo Mercado Pago o que você pagou em pesos. Passados os 10 dias, se eu ainda não comecei o trabalho, você pode pedir o cancelamento com o BOTÓN DE BAJA DE SERVICIO e eu devolvo tudo. Se aos 120 dias a sua compra continuar sem uso, eu aviso, e se aos 150 dias continuar sem uso, eu devolvo tudo."
       },
       "results": {
         "question": "Você garante resultados?",
@@ -156,7 +156,9 @@
   "Footer": {
     "socialLabel": "Redes sociais",
     "portal": "Portal do aluno",
-    "legal": "© {year} Tallami Coaching. Não afiliado nem endossado pela Epic Games.",
+    "legal": "© {year} Tallami Coaching.",
+    "epic": "A Tallami Coaching é um serviço independente de coaching. Não é afiliada, patrocinada, endossada nem aprovada pela Epic Games, Inc. Fortnite é uma marca da Epic Games, Inc. e é mencionado apenas para indicar o jogo sobre o qual trata o coaching. As imagens e os conteúdos do jogo pertencem à Epic Games, Inc.",
+    "consumerLinks": "Botões do consumidor",
     "legalLinks": "Solicitações, contato e informações legais",
     "withdrawal": "BOTÓN DE ARREPENTIMIENTO",
     "cancellation": "BOTÓN DE BAJA DE SERVICIO",
@@ -352,7 +354,7 @@
     },
     "form": {
       "buyingAs": "Você está comprando como {name}.",
-      "adult": "Sou maior de idade, ou sou o adulto responsável que está fazendo este pagamento.",
+      "withdrawal": "Você tem 10 dias para se arrepender e eu devolvo tudo, exceto se você já tiver usado o serviço: a análise ou o plano já está no seu portal, ou a sessão ao vivo já começou.",
       "pay": "Pagar com Mercado Pago",
       "paying": "Indo para o Mercado Pago…"
     },
@@ -362,7 +364,6 @@
       "contact": "Me escrever"
     },
     "errors": {
-      "adult": "Para continuar, marque a caixa: o pagamento é feito por uma pessoa maior de idade.",
       "price-changed": "O valor do dólar mudou enquanto esta tela estava aberta. Nada foi cobrado: este é o preço de agora.",
       "unavailable": "Agora não dá para pagar pelo site. Nada foi cobrado: tente de novo daqui a pouco ou me escreva.",
       "link-invalid": "Esse link de pagamento não serve: venceu ou já foi usado. Peça outro ao Tallami.",
@@ -378,7 +379,7 @@
       "terms": "Termos",
       "refunds": "Reembolsos",
       "privacy": "Privacidade",
-      "outsideArgentina": "Não está na Argentina? Me escreva"
+      "outsideArgentina": "Está em outro país? O pagamento é por PayPal: me escreva e combinamos"
     }
   },
   "Pro": {
@@ -427,7 +428,7 @@
       "statement": "Se você pagou com cartão, na fatura aparece como {descriptor}.",
       "portal": "O que você comprou e o que eu te entregar fica no seu portal: {url}",
       "chat": "Para combinarmos, escreva para mim pelo chat do seu portal: {url}",
-      "refund": "Você tem 10 dias a partir da compra para pedir o reembolso completo, exceto se o serviço já tiver sido entregue.",
+      "refund": "Você tem 10 dias para se arrepender e eu devolvo tudo, exceto se você já tiver usado o serviço: a análise ou o plano já está no seu portal, ou a sessão ao vivo já começou.",
       "signature": "Tomás Allami (Tallami)",
       "replay": "Para começar, cole os códigos de replay das suas partidas no seu portal. O review chega {hours} horas depois de recebermos os códigos."
     },
@@ -481,6 +482,7 @@
       "metaTitle": "Contato · Tallami Coaching",
       "title": "Contato",
       "intro": "Escreva a sua dúvida e eu respondo por email.",
+      "area": "Atendimento ao cliente da Tallami Coaching",
       "hoursLabel": "Horário de atendimento",
       "submit": "Enviar mensagem"
     },

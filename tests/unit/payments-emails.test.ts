@@ -207,9 +207,9 @@ describe("notifyPaymentOutcome: a new sale", () => {
   });
 
   test.each([
-    ["es", "VOD review de 3 partidas", "ARS 45.000", /confirmado/, /Tenés 10 días/],
-    ["pt", "VOD review de 3 partidas", "ARS 45.000", /confirmado/, /Você tem 10 dias/],
-    ["en", "3-game VOD review", "ARS 45,000", /confirmed/, /You have 10 days/],
+    ["es", "VOD review de 3 partidas", "ARS 45.000", /confirmado/, "Tenés 10 días para arrepentirte y te devuelvo todo, salvo que ya hayas usado el servicio: el análisis o el plan ya está en tu portal, o la sesión en vivo ya empezó."],
+    ["pt", "VOD review de 3 partidas", "ARS 45.000", /confirmado/, "Você tem 10 dias para se arrepender e eu devolvo tudo, exceto se você já tiver usado o serviço: a análise ou o plano já está no seu portal, ou a sessão ao vivo já começou."],
+    ["en", "3-game VOD review", "ARS 45,000", /confirmed/, "You have 10 days to change your mind and I refund everything, unless you have already used the service: the analysis or the plan is already in your portal, or the live session has already started."],
   ])("tells the buyer in the language of the order (%s)", async (locale, service, amount, confirmed, refund) => {
     const order = await insertTestOrder(db, { locale });
 
@@ -225,7 +225,7 @@ describe("notifyPaymentOutcome: a new sale", () => {
     expect(email.text).toContain("TALLAMI");
     expect(email.text).toContain(`${SITE_URL}/${locale}/portal`);
     expect(email.text).toContain(`${SITE_URL}/${locale}/portal/mensajes`);
-    expect(email.text).toMatch(refund);
+    expect(email.text).toContain(refund);
   });
 
   test("no text for the buyer has the address of Tallami, or says that there are no refunds", async () => {

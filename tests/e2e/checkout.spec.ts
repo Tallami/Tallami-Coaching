@@ -47,7 +47,8 @@ async function openScreenSignedIn(page: Page, slug: string, locale = "es"): Prom
   const student = uniqueProviderStudent();
   await signIn(page, { student, locale });
   await page.goto(screenPath(slug, locale));
-  await expect(page.getByRole("checkbox")).toBeVisible();
+  // El formulario de pago (en cualquier idioma) ya está en pantalla.
+  await expect(page.locator('form input[name="shownArsMinor"]')).toBeAttached();
   return student;
 }
 
@@ -158,6 +159,29 @@ test.describe("a complete purchase", () => {
   });
 });
 
+test.describe("the price without national taxes", () => {
+  test("under the pesos of the purchase screen, the same amount with the legal label, in every language", async ({ page }) => {
+    for (const [locale, ars] of [["es", "ARS 90.000"], ["pt", "ARS 90.000"], ["en", "ARS 90,000"]] as const) {
+      await page.goto(screenPath(TOURNAMENT.slug, locale));
+      const note = page.getByTestId("price-no-taxes");
+
+      await expect(note).toHaveText(`PRECIO SIN IMPUESTOS NACIONALES ${ars}`);
+      const [noteSize, priceSize] = await Promise.all([
+        note.evaluate((node) => parseFloat(getComputedStyle(node).fontSize)),
+        page.getByTestId("price-ars").evaluate((node) => parseFloat(getComputedStyle(node).fontSize)),
+      ]);
+      expect(noteSize).toBeLessThan(priceSize);
+    }
+  });
+
+  test("the home has it under each peso price, five in all, and none where there are no pesos", async ({ page }) => {
+    await page.goto("/es");
+
+    await expect(page.locator("#services [data-testid=price-no-taxes]")).toHaveCount(5);
+    await expect(page.locator("#services [data-testid=price-no-taxes]").first()).toHaveText("PRECIO SIN IMPUESTOS NACIONALES ARS 45.000");
+  });
+});
+
 test.describe("without a session", () => {
   test("the screen shows the price and the ways in, and coming back from the sign-in it is the same screen", async ({ page, context }) => {
     const student = uniqueProviderStudent();
@@ -167,42 +191,43 @@ test.describe("without a session", () => {
     await expect(page.getByRole("heading", { level: 1, name: LIVE.name })).toBeVisible();
     await expect(page.getByTestId("price")).toHaveText(LIVE.usd);
     await expect(page.getByTestId("price-ars")).toHaveText(LIVE.ars);
-    await expect(page.getByRole("checkbox")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: es.Checkout.form.pay })).toHaveCount(0);
     await expect(payButton(page)).toHaveCount(0);
 
     await page.getByRole("link", { name: es.Portal.providers.test.button }).click();
 
     await expect(page).toHaveURL(new RegExp(`${screenPath(LIVE.slug)}$`));
-    await expect(page.getByRole("checkbox")).toBeVisible();
+    await expect(page.getByRole("button", { name: es.Checkout.form.pay })).toBeVisible();
     await expect(payButton(page)).toBeVisible();
   });
 });
 
 test.describe("what stops a payment", () => {
-  test("without the box it does not go out to Mercado Pago, also with `required` taken off the page", async ({ page }) => {
-    const student = await openScreenSignedIn(page, VOD.slug);
+  test("there is nothing to tick: the line of the ten days is in bold above the button, and an old `error=adult` shows no notice", async ({ page }) => {
+    await openScreenSignedIn(page, VOD.slug);
 
-    // El navegador no deja mandar el formulario.
-    await payButton(page).click();
-    await expect(page).toHaveURL(new RegExp(`${screenPath(VOD.slug)}$`));
+    await expect(page.getByRole("checkbox")).toHaveCount(0);
+    const line = page.locator("form strong").filter({ hasText: es.Checkout.form.withdrawal });
+    await expect(line).toBeVisible();
+    expect(Number(await line.evaluate((node) => getComputedStyle(node).fontWeight))).toBeGreaterThanOrEqual(600);
+    const lineBox = await line.boundingBox();
+    const buttonBox = await payButton(page).boundingBox();
+    expect(lineBox!.y + lineBox!.height).toBeLessThanOrEqual(buttonBox!.y);
 
-    // Sin esa ayuda del navegador, lo frena el servidor.
-    await page.getByRole("checkbox").evaluate((box) => box.removeAttribute("required"));
-    await payButton(page).click();
-
-    await expect(page).toHaveURL(new RegExp(`${screenPath(VOD.slug)}\\?error=adult$`));
-    await expect(alerts(page).filter({ hasText: es.Checkout.errors.adult })).toBeVisible();
-    expect(await preferencesOf(page.request, student)).toBe(0);
+    await page.goto(`${screenPath(VOD.slug)}?error=adult`);
+    await expect(payButton(page)).toBeVisible();
+    await expect(alerts(page)).toHaveCount(0);
   });
 
   test("a value that changed with the screen open: it comes back with the price of now and the notice, and nothing was charged", async ({ page }) => {
     const student = await openScreenSignedIn(page, VOD.slug);
+    // Con la página ya hidratada: si no, React pisa el campo que se cambia.
+    await whenInteractive(payButton(page));
     // El valor de todos los tests es el mismo: lo que cambia es lo que esta pantalla dice haber mostrado.
     await page.locator('input[name="shownArsMinor"]').evaluate((field: HTMLInputElement) => {
       field.value = "4000000";
     });
 
-    await page.getByRole("checkbox").check();
     await payButton(page).click();
 
     await expect(page).toHaveURL(new RegExp(`${screenPath(VOD.slug)}\\?error=price-changed$`));
@@ -219,18 +244,17 @@ test.describe("what stops a payment", () => {
     const student = await openScreenSignedIn(page, VOD.slug);
     await context.clearCookies({ name: STUDENT_COOKIE });
 
-    await page.getByRole("checkbox").check();
     await payButton(page).click();
 
     await expect(page.getByRole("link", { name: es.Portal.providers.test.button })).toBeVisible();
-    await expect(page.getByRole("checkbox")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: es.Checkout.form.pay })).toHaveCount(0);
     await expect(page).toHaveURL(new RegExp(`${screenPath(VOD.slug)}$`));
     expect(await preferencesOf(page.request, student)).toBe(0);
 
     await chooseProviderStudent(context, student);
     await page.getByRole("link", { name: es.Portal.providers.test.button }).click();
     await expect(page).toHaveURL(new RegExp(`${screenPath(VOD.slug)}$`));
-    await expect(page.getByRole("checkbox")).toBeVisible();
+    await expect(page.getByRole("button", { name: es.Checkout.form.pay })).toBeVisible();
   });
 });
 

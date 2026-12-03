@@ -2,22 +2,34 @@
 // catorce cláusulas del diseño de pagos (docs/superpowers/specs/2026-11-03-payments-mercadopago-design.md)
 // y de las reglas que aceptó Tallami. Antes de cobrar de verdad lo revisa un abogado.
 //
-// Los números que el código hace cumplir (plazos de entrega, vencimiento de compras y de links)
-// salen de `src/payments/policy.ts`; los que son reglas de Tallami sin código (los 10 días, los
-// 13 años, las 24 horas, los 15 minutos) van escritos, como en las preguntas frecuentes.
+// Los números que el código hace cumplir (plazos de entrega, aviso y devolución de compras sin usar,
+// vencimiento de links) salen de `src/payments/policy.ts`; los que son reglas de Tallami sin código
+// (los 10 días, los 13 años, las 24 horas, los 15 minutos, los 30 días para corregir) van escritos,
+// como en las preguntas frecuentes. El aviso de Epic es el mismo texto que muestra el pie.
 
 import { PRO_SEASON } from "@/content/services";
 import type { Locale } from "@/i18n/routing";
 import { formatUsd } from "@/lib/format";
-import { PRO_LINK_TTL_MS, PURCHASE_EXPIRY_DAYS, REPLAY_DELIVERY_HOURS } from "@/payments/policy";
+import {
+  PRO_LINK_TTL_MS,
+  REPLAY_DELIVERY_HOURS,
+  UNUSED_POLICY_FROM,
+  UNUSED_REFUND_DAYS,
+  UNUSED_REMINDER_DAYS,
+} from "@/payments/policy";
+import en from "../../../messages/en.json" with { type: "json" };
+import es from "../../../messages/es.json" with { type: "json" };
+import pt from "../../../messages/pt.json" with { type: "json" };
 import type { LegalDocument } from "./types";
 
-const UPDATED_ON = "2026-11-12";
+/** Desde el día en que rigen las reglas nuevas de las compras sin usar. */
+const UPDATED_ON = UNUSED_POLICY_FROM;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 const VOD_HOURS = REPLAY_DELIVERY_HOURS.vodRecorded;
 const TOURNAMENT_HOURS = REPLAY_DELIVERY_HOURS.tournamentReview;
-const EXPIRY_DAYS = PURCHASE_EXPIRY_DAYS;
+const REMINDER_DAYS = UNUSED_REMINDER_DAYS;
+const REFUND_DAYS = UNUSED_REFUND_DAYS;
 const PRO_LINK_DAYS = PRO_LINK_TTL_MS / DAY_MS;
 
 export const TERMS: Record<Locale, LegalDocument> = {
@@ -41,15 +53,15 @@ export const TERMS: Record<Locale, LegalDocument> = {
           "VOD review en vivo: una sesión de 60 minutos en la que miran juntos tu partida y Tallami te corrige en el momento. El día y la hora se coordinan después de la compra.",
           "Plan de juego personalizado: un plan armado para tu forma de jugar y tus próximos torneos. Tallami te lo entrega en tu portal, y el plazo se coordina con vos después de la compra.",
           "Temporada Pro: coaching para tu dúo o trío durante toda la temporada. Se entra por aplicación (ver «Temporada Pro», más abajo).",
-          `Cada compra se usa dentro de los ${EXPIRY_DAYS} días desde el pago: si en ese plazo no mandaste los códigos ni se hizo la sesión, la compra vence. Si ves que no llegás, escribile a Tallami antes.`,
+          `Una compra hecha en esta web con Mercado Pago no tiene fecha límite. Si a los ${REMINDER_DAYS} días sigue sin usar, Tallami te escribe un aviso, y si a los ${REFUND_DAYS} días sigue sin usar, te devuelve todo lo que pagaste. Los detalles están en la página Reembolsos.`,
           "El precio y la descripción de cada servicio son los que muestra la web en el momento de la compra.",
         ],
       },
       {
         heading: "Quién puede comprar",
         paragraphs: [
-          "El pago lo hace siempre una persona mayor de edad: el propio jugador, si tiene 18 años o más, o un adulto responsable del jugador. Antes de pagar, quien paga lo confirma con una casilla.",
-          "Pueden entrenar jugadores desde los 13 años. Si el jugador tiene menos de 18, entrena con la aprobación del adulto responsable que hizo el pago.",
+          "Pueden comprar y entrenar jugadores desde los 13 años. Un menor de 18 necesita el permiso de sus padres para comprar.",
+          "El pago lo puede hacer el propio jugador o alguien de su familia. Quien compra declara que cuenta con ese permiso, si lo necesita.",
         ],
       },
       {
@@ -65,7 +77,7 @@ export const TERMS: Record<Locale, LegalDocument> = {
           "El precio de referencia de cada servicio está en dólares estadounidenses. En Argentina se cobra en pesos, según el valor del dólar que fija Tallami, y ves el monto exacto en pesos antes de confirmar.",
           "Se paga con Mercado Pago, en una cuota. Si no completás el pago dentro de la hora, vence, y podés empezar de nuevo con el precio de ese momento.",
           "La compra queda pagada cuando Mercado Pago confirma el pago. Los datos de tu tarjeta o de tu cuenta los ve solo Mercado Pago: esta web nunca los recibe.",
-          "Por ahora la web cobra solo con Mercado Pago, desde Argentina. Si estás en otro país, escribile a Tallami desde el formulario de contacto.",
+          "Por ahora la web cobra solo con Mercado Pago, desde Argentina. Si estás en otro país, se paga por PayPal: escribile a Tallami desde el formulario de contacto para coordinarlo.",
         ],
       },
       {
@@ -74,6 +86,7 @@ export const TERMS: Record<Locale, LegalDocument> = {
           `En los VOD review de 3 partidas y de torneo completo, pegás los códigos de replay en tu compra, dentro del portal. El plazo de ${VOD_HOURS} o ${TOURNAMENT_HOURS} horas corre desde que llegan los códigos.`,
           "Tallami entrega en tu portal: un video no listado de YouTube, un PDF o un link, según el servicio. Lo que te entrega queda guardado ahí.",
           "Las sesiones en vivo y todo lo que haga falta se coordinan por el chat del portal. Para hablar en vivo, Tallami te pasa su Discord por ahí.",
+          "Si una entrega tiene errores, Tallami la corrige sin costo dentro de los 30 días de entregada. Avisale por el chat del portal.",
         ],
       },
       {
@@ -86,9 +99,9 @@ export const TERMS: Record<Locale, LegalDocument> = {
       {
         heading: "Arrepentimiento y reembolsos",
         paragraphs: [
-          "Tenés 10 días corridos desde la compra para arrepentirte y pedir el reembolso completo, salvo que el servicio ya se haya entregado. Este derecho no se puede renunciar.",
-          "Para pedirlo, usá el BOTÓN DE ARREPENTIMIENTO, al pie de cada página. Para dar de baja un servicio en curso, usá el BOTÓN DE BAJA DE SERVICIO. En los dos casos recibís un código de tu pedido.",
-          "Cuándo cuenta como entregado cada servicio y cómo se devuelve el dinero lo explica la página Reembolsos, que es parte de estos términos. Tiene un enlace al pie de cada página.",
+          "Tenés 10 días corridos desde la compra para arrepentirte y pedir que te devuelvan todo, salvo que ya hayas usado el servicio: el análisis o el plan ya está en tu portal, o la sesión en vivo ya empezó. Este derecho no se puede renunciar.",
+          "Para pedirlo, usá el BOTÓN DE ARREPENTIMIENTO, al pie de cada página. Para dar de baja un servicio, usá el BOTÓN DE BAJA DE SERVICIO: si pasaron más de 10 días y el trabajo todavía no empezó, también te devuelven todo. En los dos casos recibís un código de tu pedido.",
+          "Cuándo cuenta como usado cada servicio y cómo se devuelve el dinero lo explica la página Reembolsos, que es parte de estos términos. Tiene un enlace al pie de cada página.",
         ],
       },
       {
@@ -96,14 +109,15 @@ export const TERMS: Record<Locale, LegalDocument> = {
         paragraphs: [
           "Una sesión en vivo se puede cambiar sin costo si avisás con al menos 24 horas.",
           "Si no avisás y pasan 15 minutos del inicio sin que te conectes, la sesión cuenta como usada.",
-          "Si el que falta es Tallami, elegís otra fecha o el reembolso completo.",
+          "Hay excepciones. Dentro de los 10 días de arrepentimiento, una sesión que no se hizo no cuenta como usada. Si se te corta la conexión o tenés una urgencia y avisás ese mismo día, la sesión se reprograma gratis. Y un cambio con menos de 24 horas de aviso es gratis una vez por compra: el segundo cuenta como usado.",
+          "Si el que falta es Tallami, elegís otra sesión o el reembolso completo.",
         ],
       },
       {
         heading: "Sin garantía de resultados",
         paragraphs: [
           "El coaching es análisis y un plan de trabajo. Tallami no promete un puesto, una clasificación ni premios: el resultado depende de tu juego y de cada torneo.",
-          "Los resultados que muestra esta web son de los jugadores con los que trabajó Tallami, que autorizaron mostrarlos. No anticipan los tuyos.",
+          "Los resultados que muestra esta web son de jugadores con los que trabajó Tallami, que autorizaron mostrarlos. No son una promesa de lo que vas a lograr vos.",
         ],
       },
       {
@@ -111,7 +125,8 @@ export const TERMS: Record<Locale, LegalDocument> = {
         paragraphs: [
           "Te comprometés a respetar las reglas de Epic Games y las de cada torneo. Tallami no trabaja con trampas, programas no permitidos ni cuentas compartidas o ajenas.",
           "Si un alumno no cumple estas reglas, Tallami puede terminar el servicio y devolver la parte que no se usó.",
-          "Tallami Coaching es un servicio independiente. No afiliado ni respaldado por Epic Games. Fortnite es una marca de Epic Games.",
+          "Tallami nunca entra a tu cuenta de Epic Games ni te pide tus claves: el coaching se hace con tus partidas y tu pantalla.",
+          es.Footer.epic,
         ],
       },
       {
@@ -125,7 +140,7 @@ export const TERMS: Record<Locale, LegalDocument> = {
       {
         heading: "Responsabilidad y cambios",
         paragraphs: [
-          "Tallami responde por prestar cada servicio como lo describen estos términos. Su responsabilidad tiene los límites que permite la ley de defensa del consumidor, y nada de lo que dicen estos términos limita los derechos que esa ley te da.",
+          "Tallami responde por prestar cada servicio como lo describen estos términos. Nada de lo que dicen estos términos limita los derechos que te da la ley de defensa del consumidor.",
           "Estos términos pueden cambiar. La fecha de arriba dice cuándo cambiaron por última vez. Cada compra se rige por la versión vigente el día en que la hiciste: una versión nueva vale para las compras siguientes.",
         ],
       },
@@ -134,7 +149,7 @@ export const TERMS: Record<Locale, LegalDocument> = {
         paragraphs: [
           "Estos términos se rigen por la ley argentina, sin quitarte los derechos que te dan las normas de defensa del consumidor del lugar donde vivís.",
           "Si tenés un problema, escribile primero a Tallami desde el formulario de contacto, de lunes a viernes, de 10 a 18, hora de Argentina.",
-          "Si no se resuelve, en Argentina podés reclamar ante la Ventanilla Federal Única de Reclamos de Defensa del Consumidor.",
+          "Si no se resuelve, podés reclamar ante la autoridad de defensa del consumidor o ante los tribunales del lugar donde vivís. En Argentina, por ejemplo, ante la Ventanilla Federal Única de Reclamos de Defensa del Consumidor.",
         ],
       },
     ],
@@ -159,15 +174,15 @@ export const TERMS: Record<Locale, LegalDocument> = {
           "VOD review ao vivo: uma sessão de 60 minutos em que vocês assistem juntos à sua partida e o Tallami corrige você na hora. O dia e o horário são combinados depois da compra.",
           "Plano de jogo personalizado: um plano montado para o seu jeito de jogar e para os seus próximos torneios. O Tallami entrega no seu portal, e o prazo é combinado com você depois da compra.",
           "Temporada Pro: coaching para a sua dupla ou trio durante toda a temporada. A entrada é por candidatura (veja “Temporada Pro”, mais abaixo).",
-          `Cada compra deve ser usada em até ${EXPIRY_DAYS} dias a partir do pagamento: se nesse prazo você não enviou os códigos nem a sessão aconteceu, a compra vence. Se perceber que não vai conseguir, escreva antes para o Tallami.`,
+          `Uma compra feita neste site com Mercado Pago não tem data-limite. Se aos ${REMINDER_DAYS} dias ela continuar sem uso, o Tallami envia um aviso, e se aos ${REFUND_DAYS} dias continuar sem uso, ele devolve tudo o que você pagou. Os detalhes estão na página Reembolsos.`,
           "O preço e a descrição de cada serviço são os que o site mostra no momento da compra.",
         ],
       },
       {
         heading: "Quem pode comprar",
         paragraphs: [
-          "O pagamento é sempre feito por uma pessoa maior de idade: o próprio jogador, se tiver 18 anos ou mais, ou um adulto responsável pelo jogador. Antes de pagar, quem paga confirma isso em uma caixa de seleção.",
-          "Podem treinar jogadores a partir de 13 anos. Se o jogador tiver menos de 18, treina com a aprovação do adulto responsável que fez o pagamento.",
+          "Podem comprar e treinar jogadores a partir de 13 anos. Quem tem menos de 18 anos precisa da permissão dos pais para comprar.",
+          "O pagamento pode ser feito pelo próprio jogador ou por alguém da família. Quem compra declara que tem essa permissão, se precisar dela.",
         ],
       },
       {
@@ -183,7 +198,7 @@ export const TERMS: Record<Locale, LegalDocument> = {
           "O preço de referência de cada serviço é em dólares americanos. Na Argentina, a cobrança é em pesos, conforme o valor do dólar definido pelo Tallami, e você vê o valor exato em pesos antes de confirmar.",
           "O pagamento é feito com Mercado Pago, em uma parcela. Se você não concluir o pagamento em uma hora, ele vence, e você pode começar de novo com o preço daquele momento.",
           "A compra fica paga quando o Mercado Pago confirma o pagamento. Os dados do seu cartão ou da sua conta só o Mercado Pago vê: este site nunca os recebe.",
-          "Por enquanto o site só cobra com Mercado Pago, da Argentina. Se você está em outro país, escreva para o Tallami pelo formulário de contato.",
+          "Por enquanto o site só cobra com Mercado Pago, da Argentina. Se você está em outro país, o pagamento é por PayPal: escreva para o Tallami pelo formulário de contato para combinar.",
         ],
       },
       {
@@ -192,6 +207,7 @@ export const TERMS: Record<Locale, LegalDocument> = {
           `Nos VOD reviews de 3 partidas e de torneio completo, você cola os códigos de replay na sua compra, dentro do portal. O prazo de ${VOD_HOURS} ou ${TOURNAMENT_HOURS} horas conta a partir da chegada dos códigos.`,
           "O Tallami entrega no seu portal: um vídeo não listado do YouTube, um PDF ou um link, conforme o serviço. O que ele entrega fica guardado lá.",
           "As sessões ao vivo e tudo o que for preciso são combinados pelo chat do portal. Para falar ao vivo, o Tallami passa o Discord dele por lá.",
+          "Se uma entrega tiver erros, o Tallami corrige sem custo em até 30 dias depois da entrega. Avise pelo chat do portal.",
         ],
       },
       {
@@ -204,9 +220,9 @@ export const TERMS: Record<Locale, LegalDocument> = {
       {
         heading: "Arrependimento e reembolsos",
         paragraphs: [
-          "Você tem 10 dias corridos a partir da compra para se arrepender e pedir o reembolso integral, a menos que o serviço já tenha sido entregue. Esse direito não pode ser renunciado.",
-          "Para pedir, use o BOTÓN DE ARREPENTIMIENTO, no rodapé de cada página. Para cancelar um serviço em andamento, use o BOTÓN DE BAJA DE SERVICIO. Nos dois casos você recebe um código do seu pedido.",
-          "Quando cada serviço conta como entregue e como o dinheiro é devolvido está na página Reembolsos, que faz parte destes termos. O link está no rodapé de cada página.",
+          "Você tem 10 dias corridos a partir da compra para se arrepender e pedir a devolução de tudo, a menos que você já tenha usado o serviço: a análise ou o plano já está no seu portal, ou a sessão ao vivo já começou. Esse direito não pode ser renunciado.",
+          "Para pedir, use o BOTÓN DE ARREPENTIMIENTO, no rodapé de cada página. Para cancelar um serviço, use o BOTÓN DE BAJA DE SERVICIO: se passaram mais de 10 dias e o trabalho ainda não começou, você também recebe tudo de volta. Nos dois casos você recebe um código do seu pedido.",
+          "Quando cada serviço conta como usado e como o dinheiro é devolvido está na página Reembolsos, que faz parte destes termos. O link está no rodapé de cada página.",
         ],
       },
       {
@@ -214,14 +230,15 @@ export const TERMS: Record<Locale, LegalDocument> = {
         paragraphs: [
           "Uma sessão ao vivo pode ser remarcada sem custo se você avisar com pelo menos 24 horas de antecedência.",
           "Se você não avisar e passarem 15 minutos do início sem que você se conecte, a sessão conta como usada.",
-          "Se quem faltar for o Tallami, você escolhe outra data ou o reembolso integral.",
+          "Há exceções. Dentro dos 10 dias de arrependimento, uma sessão que não aconteceu não conta como usada. Se a sua conexão cair ou você tiver uma urgência e avisar no mesmo dia, a sessão é remarcada de graça. E uma troca com menos de 24 horas de aviso é gratuita uma vez por compra: a segunda conta como usada.",
+          "Se quem faltar for o Tallami, você escolhe outra sessão ou o reembolso integral.",
         ],
       },
       {
         heading: "Sem garantia de resultados",
         paragraphs: [
           "O coaching é análise e um plano de trabalho. O Tallami não promete colocação, classificação nem prêmios: o resultado depende do seu jogo e de cada torneio.",
-          "Os resultados que este site mostra são dos jogadores com quem o Tallami trabalhou, que autorizaram mostrá-los. Eles não antecipam os seus.",
+          "Os resultados que este site mostra são de jogadores com quem o Tallami trabalhou, que autorizaram mostrá-los. Não são uma promessa do que você vai conseguir.",
         ],
       },
       {
@@ -229,7 +246,8 @@ export const TERMS: Record<Locale, LegalDocument> = {
         paragraphs: [
           "Você se compromete a respeitar as regras da Epic Games e as de cada torneio. O Tallami não trabalha com trapaças, programas não permitidos nem contas compartilhadas ou de terceiros.",
           "Se um aluno não cumprir essas regras, o Tallami pode encerrar o serviço e devolver a parte que não foi usada.",
-          "O Tallami Coaching é um serviço independente. Não afiliado nem endossado pela Epic Games. Fortnite é uma marca da Epic Games.",
+          "O Tallami nunca entra na sua conta da Epic Games nem pede as suas senhas: o coaching é feito com as suas partidas e a sua tela.",
+          pt.Footer.epic,
         ],
       },
       {
@@ -243,7 +261,7 @@ export const TERMS: Record<Locale, LegalDocument> = {
       {
         heading: "Responsabilidade e mudanças",
         paragraphs: [
-          "O Tallami responde por prestar cada serviço como estes termos o descrevem. A responsabilidade dele tem os limites que a lei de defesa do consumidor permite, e nada destes termos limita os direitos que essa lei dá a você.",
+          "O Tallami responde por prestar cada serviço como estes termos o descrevem. Nada do que estes termos dizem limita os direitos que a lei de defesa do consumidor dá a você.",
           "Estes termos podem mudar. A data no topo indica quando mudaram pela última vez. Cada compra segue a versão vigente no dia em que você a fez: uma versão nova vale para as compras seguintes.",
         ],
       },
@@ -252,7 +270,7 @@ export const TERMS: Record<Locale, LegalDocument> = {
         paragraphs: [
           "Estes termos seguem a lei argentina, sem tirar de você os direitos que as normas de defesa do consumidor do lugar onde você mora lhe dão.",
           "Se tiver um problema, escreva primeiro para o Tallami pelo formulário de contato, de segunda a sexta, das 10h às 18h, horário da Argentina.",
-          "Se não se resolver, na Argentina você pode reclamar na Ventanilla Federal Única de Reclamos de Defensa del Consumidor, o canal oficial de reclamações do consumidor.",
+          "Se não se resolver, você pode reclamar à autoridade de defesa do consumidor ou aos tribunais do lugar onde você mora. Na Argentina, por exemplo, na Ventanilla Federal Única de Reclamos de Defensa del Consumidor, o canal oficial de reclamações do consumidor.",
         ],
       },
     ],
@@ -277,15 +295,15 @@ export const TERMS: Record<Locale, LegalDocument> = {
           "Live VOD review: a 60-minute session where you watch your game together and Tallami corrects you in the moment. The day and time are set after the purchase.",
           "Custom game plan: a plan built around how you play and your upcoming tournaments. Tallami delivers it in your portal, on a timeline agreed with you after the purchase.",
           "Temporada Pro: coaching for your duo or trio for the whole season. Entry is by application (see “Temporada Pro” below).",
-          `Each purchase must be used within ${EXPIRY_DAYS} days of payment: if in that time you haven't sent the codes or the session hasn't happened, the purchase expires. If you see you won't make it, write to Tallami beforehand.`,
+          `A purchase made on this site with Mercado Pago has no deadline. If it is still unused at ${REMINDER_DAYS} days, Tallami sends you a reminder, and if it is still unused at ${REFUND_DAYS} days, he refunds everything you paid. The details are on the Refunds page.`,
           "The price and description of each service are the ones the site shows at the time of purchase.",
         ],
       },
       {
         heading: "Who can buy",
         paragraphs: [
-          "Payment is always made by an adult: the player, if 18 or older, or an adult responsible for the player. Before paying, whoever pays confirms this with a checkbox.",
-          "Players can train from age 13. If the player is under 18, they train with the approval of the responsible adult who made the payment.",
+          "Players can buy and train from age 13. Anyone under 18 needs their parents' permission to buy.",
+          "The payment can be made by the player or by someone in their family. Whoever buys states that they have that permission, if they need it.",
         ],
       },
       {
@@ -301,7 +319,7 @@ export const TERMS: Record<Locale, LegalDocument> = {
           "Each service's reference price is in US dollars. In Argentina you're charged in pesos, at the dollar rate Tallami sets, and you see the exact amount in pesos before you confirm.",
           "Payment is through Mercado Pago, in a single installment. If you don't finish paying within an hour, the payment expires, and you can start again at that moment's price.",
           "The purchase is paid once Mercado Pago confirms the payment. Only Mercado Pago sees your card or account details: this site never receives them.",
-          "For now the site only takes payments through Mercado Pago, from Argentina. If you're in another country, write to Tallami through the contact form.",
+          "For now the site only takes payments through Mercado Pago, from Argentina. If you're in another country, you pay through PayPal: write to Tallami through the contact form to arrange it.",
         ],
       },
       {
@@ -310,6 +328,7 @@ export const TERMS: Record<Locale, LegalDocument> = {
           `For the 3-game and full tournament VOD reviews, you paste the replay codes into your purchase, inside the portal. The ${VOD_HOURS} or ${TOURNAMENT_HOURS} hours start when the codes arrive.`,
           "Tallami delivers in your portal: an unlisted YouTube video, a PDF or a link, depending on the service. What he delivers stays saved there.",
           "Live sessions and anything else that's needed are arranged in the portal chat. To talk live, Tallami gives you his Discord there.",
+          "If a delivery has errors, Tallami fixes it at no cost within 30 days of delivery. Tell him in the portal chat.",
         ],
       },
       {
@@ -322,9 +341,9 @@ export const TERMS: Record<Locale, LegalDocument> = {
       {
         heading: "Withdrawal and refunds",
         paragraphs: [
-          "You have 10 calendar days from the purchase to change your mind and ask for a full refund, unless the service has already been delivered. This right cannot be waived.",
-          "To ask for it, use the BOTÓN DE ARREPENTIMIENTO (withdrawal button) at the bottom of every page. To cancel a service in progress, use the BOTÓN DE BAJA DE SERVICIO (cancellation button). Either way you get a code for your request.",
-          "When each service counts as delivered and how the money is returned are explained on the Refunds page, which is part of these terms. It's linked at the bottom of every page.",
+          "You have 10 calendar days from the purchase to change your mind and get everything back, unless you have already used the service: the analysis or the plan is already in your portal, or the live session has already started. This right cannot be waived.",
+          "To ask for it, use the BOTÓN DE ARREPENTIMIENTO (withdrawal button) at the bottom of every page. To cancel a service, use the BOTÓN DE BAJA DE SERVICIO (cancellation button): if more than 10 days have passed and the work has not started, you also get everything back. Either way you get a code for your request.",
+          "When each service counts as used and how the money is returned are explained on the Refunds page, which is part of these terms. It's linked at the bottom of every page.",
         ],
       },
       {
@@ -332,14 +351,15 @@ export const TERMS: Record<Locale, LegalDocument> = {
         paragraphs: [
           "A live session can be moved at no cost if you give at least 24 hours' notice.",
           "If you don't give notice and 15 minutes pass from the start without you joining, the session counts as used.",
-          "If Tallami is the one who misses it, you choose another date or a full refund.",
+          "There are exceptions. Within the 10 days of withdrawal, a session that did not take place does not count as used. If your connection drops or you have an emergency and you tell Tallami the same day, the session is rescheduled for free. And a change with less than 24 hours' notice is free once per purchase: the second one counts as used.",
+          "If Tallami is the one who misses it, you choose another session or a full refund.",
         ],
       },
       {
         heading: "No guarantee of results",
         paragraphs: [
           "Coaching is analysis and a plan to work on. Tallami doesn't promise a placement, a qualification or prize money: the result depends on your play and on each tournament.",
-          "The results shown on this site belong to players Tallami has worked with, who agreed to have them shown. They don't predict yours.",
+          "The results shown on this site belong to players Tallami has worked with, who agreed to have them shown. They are not a promise of what you will achieve.",
         ],
       },
       {
@@ -347,7 +367,8 @@ export const TERMS: Record<Locale, LegalDocument> = {
         paragraphs: [
           "You agree to follow Epic Games' rules and the rules of each tournament. Tallami doesn't work with cheats, disallowed software, or shared or borrowed accounts.",
           "If a student breaks these rules, Tallami may end the service and refund the part that hasn't been used.",
-          "Tallami Coaching is an independent service. Not affiliated with or endorsed by Epic Games. Fortnite is a trademark of Epic Games.",
+          "Tallami never signs in to your Epic Games account and never asks for your passwords: coaching is done with your games and your screen.",
+          en.Footer.epic,
         ],
       },
       {
@@ -361,7 +382,7 @@ export const TERMS: Record<Locale, LegalDocument> = {
       {
         heading: "Liability and changes",
         paragraphs: [
-          "Tallami is responsible for providing each service as these terms describe it. His liability has the limits that consumer protection law allows, and nothing in these terms limits the rights that law gives you.",
+          "Tallami is responsible for providing each service as these terms describe it. Nothing in these terms limits the rights that consumer protection law gives you.",
           "These terms may change. The date at the top says when they last changed. Each purchase is governed by the version in force on the day you made it: a new version applies to later purchases.",
         ],
       },
@@ -370,7 +391,7 @@ export const TERMS: Record<Locale, LegalDocument> = {
         paragraphs: [
           "These terms are governed by Argentine law, without taking away the rights that the consumer protection rules where you live give you.",
           "If you have a problem, write to Tallami first through the contact form, Monday to Friday, 10 am to 6 pm, Argentina time.",
-          "If it isn't resolved, in Argentina you can file a complaint with the Ventanilla Federal Única de Reclamos de Defensa del Consumidor, the national consumer complaints office.",
+          "If it isn't resolved, you can complain to the consumer protection authority or to the courts of the place where you live. In Argentina, for example, to the Ventanilla Federal Única de Reclamos de Defensa del Consumidor, the national consumer complaints office.",
         ],
       },
     ],

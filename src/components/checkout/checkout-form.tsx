@@ -14,7 +14,7 @@ interface CheckoutFormProps {
 }
 
 /**
- * La casilla y el botón de pagar, en un formulario que funciona sin JavaScript. Es una tarjeta del color
+ * El aviso de arrepentimiento y el botón de pagar, en un formulario que funciona sin JavaScript. Es una tarjeta del color
  * del escenario, como la de Temporada Pro: lo único de la pantalla que pide hacer algo.
  */
 export async function CheckoutForm({ account, slug, locale, shownArsMinor, linkToken }: CheckoutFormProps) {
@@ -27,10 +27,10 @@ export async function CheckoutForm({ account, slug, locale, shownArsMinor, linkT
       <input type="hidden" name="shownArsMinor" value={shownArsMinor} />
       {linkToken ? <input type="hidden" name="link" value={linkToken} /> : null}
       <p className="m-0 text-[.95rem] text-on-stage-2 [overflow-wrap:anywhere]">{t("buyingAs", { name: account.displayName })}</p>
-      <label className="mt-5 flex cursor-pointer items-start gap-3 font-semibold">
-        <input type="checkbox" name="adult" value="yes" required className="mt-0.5 size-6 shrink-0 cursor-pointer accent-gold" />
-        <span>{t("adult")}</span>
-      </label>
+      {/* Lo que se devuelve y lo que no, a la vista y en negrita justo antes de pagar. Nada que tildar. */}
+      <p className="mt-5 mb-0 max-w-[60ch]">
+        <strong>{t("withdrawal")}</strong>
+      </p>
       <PayButton label={t("pay")} pendingLabel={t("paying")} />
     </form>
   );

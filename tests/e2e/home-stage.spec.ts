@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import es from "../../messages/es.json" with { type: "json" };
 
 const GOLD = "rgb(255, 201, 60)";
 const ZONE = "rgb(36, 87, 197)";
@@ -378,6 +379,15 @@ test.describe("motion and focus", () => {
     await expect(
       page.getByRole("link", { name: "Saltar al contenido" }),
     ).toHaveCSS("outline-color", ZONE);
+
+    // Después del salto vienen los dos botones de consumo de la barra de arriba, también sobre el escenario.
+    for (const name of ["BOTÓN DE ARREPENTIMIENTO", "BOTÓN DE BAJA DE SERVICIO"]) {
+      await page.keyboard.press("Tab");
+      const button = page.getByRole("navigation", { name: es.Footer.consumerLinks }).getByRole("link", { name });
+
+      await expect(button).toBeFocused();
+      await expect(button).toHaveCSS("outline-color", GOLD);
+    }
 
     await page.keyboard.press("Tab");
     const brand = page.getByRole("link", { name: "Tallami." });

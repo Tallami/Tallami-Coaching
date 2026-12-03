@@ -89,9 +89,8 @@ export function payButton(page: Page) {
   return page.getByRole("button", { name: es.Checkout.form.pay });
 }
 
-/** En la pantalla de confirmación: marca la casilla, toca pagar y espera estar en la pantalla de pago. */
+/** En la pantalla de confirmación: toca pagar (no hay nada que tildar; el nombre es el de antes) y espera estar en la pantalla de pago. */
 export async function tickAndPay(page: Page, payLabel: string = es.Checkout.form.pay): Promise<void> {
-  await page.getByRole("checkbox").check();
   await page.getByRole("button", { name: payLabel }).click();
   await expect(page).toHaveURL(new RegExp(`^${MOCK_MERCADOPAGO_URL}/pay/`));
 }

@@ -1,4 +1,5 @@
 import { getTranslations } from "next-intl/server";
+import { ADHESION_LABEL } from "@/content/legal/labels";
 import { LEGAL_PAGES } from "@/content/legal/pages";
 import { SOCIAL_LINKS } from "@/content/social";
 import { Link } from "@/i18n/navigation";
@@ -74,11 +75,22 @@ export async function SiteFooter() {
                 </Link>
               </li>
             ))}
+            {/* El link que exige la Ley de Defensa del Consumidor: siempre con su nombre en castellano. */}
+            <li>
+              <Link
+                href="/terminos"
+                prefetch={false}
+                className="inline-block py-2.5 font-medium text-on-stage-2 no-underline hover:text-on-stage"
+              >
+                {ADHESION_LABEL}
+              </Link>
+            </li>
           </ul>
         </nav>
-        <small className="text-on-stage-2 [font-size:smaller]">
-          {t("legal", { year: COPYRIGHT_YEAR })}
-        </small>
+        <div className="basis-full text-on-stage-2 [font-size:smaller]">
+          <p className="m-0">{t("legal", { year: COPYRIGHT_YEAR })}</p>
+          <p className="mt-1 max-w-[80ch]">{t("epic")}</p>
+        </div>
       </div>
     </footer>
   );

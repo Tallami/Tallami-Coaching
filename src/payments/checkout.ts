@@ -1,5 +1,5 @@
 // De la pantalla de confirmación a Mercado Pago, y de vuelta. Del navegador solo llegan qué servicio,
-// la casilla, el monto que vio (para compararlo) y el token del link: el precio y el valor salen de
+// el monto que vio (para compararlo) y el token del link: el precio y el valor salen de
 // `SERVICES` y de la base. Si el monto que vio ya no es el de ahora, no se cobra otro: vuelve a la
 // pantalla con el precio nuevo.
 //
@@ -23,7 +23,7 @@ import { ORDER_TTL_MS } from "./policy";
 import { pesosForUsd } from "./pricing";
 import type { PaymentProviderClient, ProviderPayment } from "./provider";
 
-export const CHECKOUT_ERROR_REASONS = ["adult", "price-changed", "unavailable", "link-invalid", "provider"] as const;
+export const CHECKOUT_ERROR_REASONS = ["price-changed", "unavailable", "link-invalid", "provider"] as const;
 export type CheckoutErrorReason = (typeof CHECKOUT_ERROR_REASONS)[number];
 
 export type CheckoutResult = { kind: "redirect"; url: string } | { kind: "error"; reason: CheckoutErrorReason };
@@ -31,7 +31,6 @@ export type CheckoutResult = { kind: "redirect"; url: string } | { kind: "error"
 export interface CheckoutInput {
   account: PortalAccount;
   item: ServiceId | "proSeason";
-  adultConfirmed: boolean;
   /** Los centavos de peso que mostró la pantalla: solo para compararlos con los de ahora. */
   shownArsMinor: number;
   linkToken: string | null;
@@ -89,14 +88,13 @@ export async function startCheckout(
   input: CheckoutInput,
   now: Date = new Date(),
 ): Promise<CheckoutResult> {
-  const { account, item, adultConfirmed, shownArsMinor, locale, linkToken } = input;
+  const { account, item, shownArsMinor, locale, linkToken } = input;
   // Temporada Pro se paga solo con su link: de él salen el monto y a qué link se ata el pedido.
   const link = item === "proSeason" ? await readProLink(db, linkToken, now) : null;
   if (item === "proSeason" && link === null) return failed("link-invalid");
 
   const { canPay, rate } = await getPaymentAvailability(db);
   if (!canPay || rate === null) return failed("unavailable");
-  if (!adultConfirmed) return failed("adult");
 
   const amountUsdMinor = link ? link.amountUsdMinor : priceUsdMinor(item as ServiceId);
   const amountArsMinor = pesosForUsd(amountUsdMinor, rate);
@@ -113,7 +111,6 @@ export async function startCheckout(
     amountUsdMinor,
     arsPerUsd: rate,
     amountArsMinor,
-    adultConfirmedAt: now,
     locale,
     proPaymentLinkId: link?.id ?? null,
     createdAt: now,

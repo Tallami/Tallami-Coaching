@@ -115,16 +115,16 @@ describe("messages", () => {
   });
 
   /**
-   * Lo que la web prometía antes de cobrar con Mercado Pago y ya no hace: Pix, PayPal y cripto
+   * Lo que la web prometía antes de cobrar con Mercado Pago y ya no hace: Pix y cripto
    * llegan más adelante, y no hay rol en Discord ni link para agendar (se coordina por mensaje).
    */
   const RETIRED_PROMISES = {
-    es: /\bPix\b|PayPal|\bcripto\b|rol en Discord|link que te llega|link para elegir/i,
-    pt: /\bPix\b|PayPal|\bcripto\b|cargo no Discord|link que chega|link para escolher/i,
-    en: /\bPix\b|PayPal|\bcrypto\b|role on Discord|link you receive|link to pick/i,
+    es: /\bPix\b|\bcripto\b|rol en Discord|link que te llega|link para elegir/i,
+    pt: /\bPix\b|\bcripto\b|cargo no Discord|link que chega|link para escolher/i,
+    en: /\bPix\b|\bcrypto\b|role on Discord|link you receive|link to pick/i,
   } as const;
 
-  test.each(catalogs)("no message in %s promises Pix, PayPal, crypto, a Discord role or a booking link", (locale, messages) => {
+  test.each(catalogs)("no message in %s promises Pix, crypto, a Discord role or a booking link", (locale, messages) => {
     for (const [path, value] of flattenMessages(messages)) {
       expect(String(value), path).not.toMatch(RETIRED_PROMISES[locale as keyof typeof RETIRED_PROMISES]);
     }
@@ -193,5 +193,77 @@ describe("the portal chat in the site texts", () => {
   test.each(catalogs)("the purchase email in %s links the messages with the url", (_locale, messages) => {
     const chat = flattenMessages(messages).find(([path]) => path === "Emails.purchase.chat")?.[1];
     expect(String(chat)).toContain("{url}");
+  });
+});
+
+describe("the notices of the site (consumer law, no extra steps for the buyer)", () => {
+  const WITHDRAWAL_LINE = {
+    es: "Tenés 10 días para arrepentirte y te devuelvo todo, salvo que ya hayas usado el servicio: el análisis o el plan ya está en tu portal, o la sesión en vivo ya empezó.",
+    pt: "Você tem 10 dias para se arrepender e eu devolvo tudo, exceto se você já tiver usado o serviço: a análise ou o plano já está no seu portal, ou a sessão ao vivo já começou.",
+    en: "You have 10 days to change your mind and I refund everything, unless you have already used the service: the analysis or the plan is already in your portal, or the live session has already started.",
+  } as const;
+  const EPIC_NOTICE_ES =
+    "Tallami Coaching es un servicio independiente de coaching. No está afiliado, patrocinado, respaldado ni aprobado por Epic Games, Inc. Fortnite es una marca de Epic Games, Inc. y se menciona solo para indicar el juego sobre el que trata el coaching. Las imágenes y contenidos del juego pertenecen a Epic Games, Inc.";
+
+  function at(messages: Messages, path: string): string {
+    return String(flattenMessages(messages).find(([key]) => key === path)?.[1]);
+  }
+
+  test.each(catalogs)("the pay line and the purchase email in %s say the ten days to change your mind", (locale, messages) => {
+    const line = WITHDRAWAL_LINE[locale as keyof typeof WITHDRAWAL_LINE];
+
+    expect(at(messages, "Checkout.form.withdrawal")).toBe(line);
+    expect(at(messages, "Emails.purchase.refund")).toBe(line);
+  });
+
+  test.each(catalogs)("no message in %s has the adult checkbox or its error, and none says an adult has to pay", (_locale, messages) => {
+    const paths = flattenMessages(messages).map(([path]) => path);
+
+    expect(paths).not.toContain("Checkout.form.adult");
+    expect(paths).not.toContain("Checkout.errors.adult");
+    expect(at(messages, "Services.minors")).not.toMatch(/adulto|adult/i);
+    expect(at(messages, "Faq.items.minors.answer")).not.toMatch(/adulto|adult/i);
+  });
+
+  test("minors can train with the permission of their parents, in every language", () => {
+    expect(at(es, "Services.minors")).toMatch(/permiso de tus padres/);
+    expect(at(pt, "Services.minors")).toMatch(/permissão dos seus pais/);
+    expect(at(en, "Services.minors")).toMatch(/parents' permission/);
+  });
+
+  test.each(catalogs)("paying from another country is by PayPal in %s: home, FAQ and checkout, with no address or link", (_locale, messages) => {
+    for (const path of ["Services.payments", "Faq.items.payment.answer", "Checkout.legal.outsideArgentina"]) {
+      expect(at(messages, path), path).toMatch(/PayPal/);
+      expect(at(messages, path), path).not.toMatch(/paypal\.|https?:|@/i);
+    }
+  });
+
+  test("the footer carries the full Epic notice in Spanish, and a translation in pt and en", () => {
+    expect(at(es, "Footer.epic")).toBe(EPIC_NOTICE_ES);
+    for (const messages of [pt, en]) {
+      expect(at(messages, "Footer.epic")).toContain("Epic Games, Inc.");
+      expect(at(messages, "Footer.epic")).not.toBe(EPIC_NOTICE_ES);
+    }
+    expect(at(es, "Footer.legal")).not.toMatch(/Epic/);
+  });
+
+  test("the unused purchases and the absences are told in the FAQ without a purchase that expires", () => {
+    const withdrawal = at(es, "Faq.items.withdrawal.answer");
+    const missed = at(es, "Faq.items.missedSession.answer");
+
+    expect(withdrawal).toMatch(/120 días/);
+    expect(withdrawal).toMatch(/150 días/);
+    expect(withdrawal).toContain("BOTÓN DE BAJA DE SERVICIO");
+    expect(missed).toMatch(/dentro de los 10 días/);
+    expect(missed).toMatch(/una vez por compra/);
+    for (const messages of [es, pt, en]) {
+      expect(at(messages, "Faq.items.withdrawal.answer")).not.toMatch(/vence|expire|venc/i);
+    }
+  });
+
+  test.each(catalogs)("the contact page names the area in charge in %s", (locale, messages) => {
+    expect(at(messages, "SiteRequests.contact.area")).toBe(
+      { es: "Atención al cliente de Tallami Coaching", pt: "Atendimento ao cliente da Tallami Coaching", en: "Tallami Coaching customer service" }[locale as "es" | "pt" | "en"],
+    );
   });
 });

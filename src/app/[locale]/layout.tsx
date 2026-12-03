@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import { notFound } from "next/navigation";
 import { hasLocale, NextIntlClientProvider } from "next-intl";
 import { getTranslations } from "next-intl/server";
+import { LegalBar } from "@/components/home/legal-bar";
 import heroPhoto from "@/assets/tallami-wide-1920.jpg";
 import { FNCS_TITLES } from "@/content/results";
 import { getHomeLanguageAlternates, getHomePath } from "@/i18n/alternates";
@@ -82,7 +83,10 @@ export default async function LocaleLayout(props: LayoutProps<"/[locale]">) {
         {/* Los componentes de cliente (cambio de idioma, lista de navegación)
             solo necesitan el idioma: sin `messages` no viaja el catálogo. */}
         <NextIntlClientProvider messages={null}>
-          {props.children}
+          <LegalBar locale={locale} />
+          {/* El encabezado de la portada es absoluto sobre su primera pantalla: este contenedor lo ancla
+              debajo de la barra, en vez de en el borde de la página. */}
+          <div className="relative">{props.children}</div>
         </NextIntlClientProvider>
       </body>
     </html>

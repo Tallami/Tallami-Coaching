@@ -130,7 +130,7 @@ describe("paying a link", () => {
     return startCheckout(
       db,
       client,
-      { account, item: "proSeason", adultConfirmed: true, shownArsMinor, linkToken, locale: "es", returnOrigin: "http://localhost:3100" },
+      { account, item: "proSeason", shownArsMinor, linkToken, locale: "es", returnOrigin: "http://localhost:3100" },
       NOW,
     );
   }

@@ -178,20 +178,21 @@ describe("the purchase screen", () => {
       expect(html).toContain(`href="${path}"`);
     }
     expect(html).toContain(es.Checkout.legal.outsideArgentina);
+    expect(es.Checkout.legal.outsideArgentina).toMatch(/PayPal/);
   });
 });
 
 describe("what the address of the screen says", () => {
-  test.each(["adult", "price-changed", "unavailable", "link-invalid", "provider"] as const)("`error=%s` shows its notice", async (reason) => {
+  test.each(["price-changed", "unavailable", "link-invalid", "provider"] as const)("`error=%s` shows its notice", async (reason) => {
     expect(propsOf(await screen({ error: reason }), CheckoutNotice)).toEqual({ reason });
   });
 
-  test.each(["hackeado", "", "<script>", "__proto__", "ADULT"])("`error=%s` is not a reason: no notice", async (reason) => {
+  test.each(["hackeado", "", "<script>", "__proto__", "adult"])("`error=%s` is not a reason: no notice", async (reason) => {
     expect(propsOf(await screen({ error: reason }), CheckoutNotice)).toBeUndefined();
   });
 
   test("each notice has its text in the catalog, and it is an alert", async () => {
-    for (const reason of ["adult", "price-changed", "unavailable", "link-invalid", "provider"] as const) {
+    for (const reason of ["price-changed", "unavailable", "link-invalid", "provider"] as const) {
       const html = renderToStaticMarkup(await CheckoutNotice({ reason }));
 
       expect(html).toContain('role="alert"');
@@ -227,11 +228,11 @@ describe("the form of the screen", () => {
     return new RegExp(`<input[^>]*name="${name}"[^>]*>`).exec(html)?.[0] ?? "";
   }
 
-  test("is a plain form: the box is required, and the amount it showed goes in a hidden field", async () => {
+  test("is a plain form with nothing to tick, and the amount it showed goes in a hidden field", async () => {
     const html = await formHtml();
 
-    expect(field(html, "adult")).toContain('type="checkbox"');
-    expect(field(html, "adult")).toContain("required");
+    expect(html).not.toContain('type="checkbox"');
+    expect(html).not.toContain('name="adult"');
     for (const [name, value] of [
       ["shownArsMinor", "4500000"],
       ["service", "vod-3-partidas"],
@@ -248,10 +249,12 @@ describe("the form of the screen", () => {
     expect(field(await formHtml(LINK), "link")).toContain(`value="${LINK}"`);
   });
 
-  test("the box has its label joined to it", async () => {
+  test("says in bold, above the pay button, the ten days to change your mind", async () => {
     const html = await formHtml();
+    const line = "Tenés 10 días para arrepentirte y te devuelvo todo, salvo que ya hayas usado el servicio: el análisis o el plan ya está en tu portal, o la sesión en vivo ya empezó.";
 
-    expect(html).toContain(es.Checkout.form.adult);
-    expect(/<label[^>]*>[\s\S]*name="adult"[\s\S]*<\/label>/.test(html)).toBe(true);
+    expect(es.Checkout.form.withdrawal).toBe(line);
+    expect(html).toContain(`<strong>${line}</strong>`);
+    expect(html.indexOf(line)).toBeLessThan(html.indexOf("<button"));
   });
 });

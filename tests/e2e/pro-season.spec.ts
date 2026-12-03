@@ -106,7 +106,7 @@ test("a team applies, Tallami sends two links, two students pay one each, and a 
       await other.page.goto(first);
       await expect(other.page.getByRole("heading", { name: es.Checkout.pro.invalidTitle })).toBeVisible();
       await expect(other.page.getByTestId("price")).toHaveCount(0);
-      await expect(other.page.getByRole("checkbox")).toHaveCount(0);
+      await expect(other.page.getByRole("button", { name: es.Checkout.form.pay })).toHaveCount(0);
       await expect(other.page.getByRole("link", { name: es.Checkout.pro.apply })).toHaveAttribute("href", "/es/temporada-pro");
     } finally {
       await other.context.close();

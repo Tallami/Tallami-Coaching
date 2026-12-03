@@ -63,7 +63,7 @@ export async function RequestPage({ kind, localeParam }: { kind: RequestPageKind
             <p className="mt-5 max-w-[56ch] text-[1.0625rem] text-on-stage-2">{t(`${kind}.intro`)}</p>
             {isContact ? (
               <p className="mt-3 max-w-[56ch] text-on-stage-2">
-                <strong className="text-on-stage">{t("contact.hoursLabel")}:</strong> {t("hours")}
+                <strong className="text-on-stage">{t("contact.area")}.</strong> <strong className="text-on-stage">{t("contact.hoursLabel")}:</strong> {t("hours")}
               </p>
             ) : null}
           </div>

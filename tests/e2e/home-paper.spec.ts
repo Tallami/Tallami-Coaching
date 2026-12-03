@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { ADHESION_LABEL } from "../../src/content/legal/labels";
 import { SOCIAL_LINKS } from "../../src/content/social";
 import en from "../../messages/en.json" with { type: "json" };
 import es from "../../messages/es.json" with { type: "json" };
@@ -55,9 +56,9 @@ const LOCALIZED_SERVICES = [
 const LOCALE_PATHS = ["/es", "/pt", "/en"] as const;
 
 const EPIC_NOTICES = [
-  ["/es", "No afiliado ni respaldado por Epic Games.", es],
-  ["/pt", "Não afiliado nem endossado pela Epic Games.", pt],
-  ["/en", "Not affiliated with or endorsed by Epic Games.", en],
+  ["/es", es.Footer.epic, es],
+  ["/pt", pt.Footer.epic, pt],
+  ["/en", en.Footer.epic, en],
 ] as const;
 
 /** Los links del pie que no son redes: el portal, los dos botones, contacto y las tres páginas legales. */
@@ -65,7 +66,7 @@ const FOOTER_SITE_LINKS = ["portal", "withdrawal", "cancellation", "contact", "t
 
 const MINORS_QUESTION = "¿Puedo entrenar si tengo menos de 18 años?";
 const MINORS_ANSWER =
-  "Sí, desde los 13. El pago lo hace un adulto responsable, y la sesión es con vos.";
+  "Sí, desde los 13. Necesitás el permiso de tus padres, y la sesión es con vos.";
 
 function columnCount(gridTemplateColumns: string): number {
   return gridTemplateColumns.split(" ").length;
@@ -153,7 +154,7 @@ test.describe("services menu", () => {
     await page.goto("/es");
 
     await expect(page.locator("#services")).toContainText(
-      "Precios en dólares y en pesos. Por ahora se paga con Mercado Pago, desde Argentina. ¿Estás en otro país? Escribime.",
+      "Precios en dólares y en pesos. Por ahora se paga con Mercado Pago, desde Argentina. ¿Estás en otro país? Se paga por PayPal: escribime y lo coordinamos.",
     );
   });
 
@@ -367,7 +368,8 @@ test.describe("footer", () => {
         anchors.map((anchor) => anchor.getAttribute("href")),
       );
       expect(hrefs, path).toEqual(SOCIAL_LINKS.map(({ href }) => href));
-      await expect(footer.getByRole("link")).toHaveCount(SOCIAL_LINKS.length + FOOTER_SITE_LINKS.length);
+      await expect(footer.getByRole("link")).toHaveCount(SOCIAL_LINKS.length + FOOTER_SITE_LINKS.length + 1);
+      await expect(footer.getByRole("link", { name: ADHESION_LABEL, exact: true })).toHaveAttribute("href", `${path}/terminos`);
       for (const key of FOOTER_SITE_LINKS) {
         await expect(footer.getByRole("link", { name: messages.Footer[key], exact: true }), `${path}: ${key}`).toBeVisible();
       }

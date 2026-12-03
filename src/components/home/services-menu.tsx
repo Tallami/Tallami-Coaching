@@ -1,6 +1,8 @@
 import { getLocale, getTranslations } from "next-intl/server";
 import { Button } from "@/components/ui/button";
 import { PRO_SEASON, SERVICES, bookingHref, type Service } from "@/content/services";
+import { ADHESION_LABEL } from "@/content/legal/labels";
+import { Link } from "@/i18n/navigation";
 import type { Locale } from "@/i18n/routing";
 import { getPublicPesosPerDollar } from "@/payments/cached-rate";
 import { BookingLink } from "./booking-link";
@@ -81,6 +83,12 @@ export async function ServicesMenu() {
           <h2 id="svc-title">{t("title")}</h2>
           <p>{t("payments")}</p>
           <p>{t("minors")}</p>
+          {/* El link que exige la Ley de Defensa del Consumidor, a la vista junto a los precios. */}
+          <p>
+            <Link href="/terminos" prefetch={false} className="font-semibold text-ink underline underline-offset-4 hover:text-zone">
+              {ADHESION_LABEL}
+            </Link>
+          </p>
           <p className={styles.tip}>{t("tip")}</p>
         </div>
         <div>

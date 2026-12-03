@@ -36,7 +36,6 @@ async function destination(formData: FormData, item: ServiceId | "proSeason", sc
   const result = await startCheckout(await getDb(), client, {
     account,
     item,
-    adultConfirmed: textField(formData, "adult") === "yes",
     // Lo que no es un número da `NaN`, que no es igual a ningún precio.
     shownArsMinor: Number(textField(formData, "shownArsMinor")),
     linkToken: link,
@@ -48,7 +47,7 @@ async function destination(formData: FormData, item: ServiceId | "proSeason", sc
 
 /**
  * Tocar "Pagar" en la pantalla de confirmación. Funciona sin JavaScript. Del navegador se toma qué
- * servicio, la casilla, el monto que vio y el link; el resto lo pone el servidor, y la cuenta sale de
+ * servicio, el monto que vio y el link; el resto lo pone el servidor, y la cuenta sale de
  * la sesión. `redirect` va afuera del `try`: es una señal de Next, no un error. Nunca un 500: si la
  * base no contesta, vuelve a la pantalla con el aviso.
  */

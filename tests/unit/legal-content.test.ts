@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { INTEREST_RETENTION_DAYS } from "@/admin/interest/retention";
+import { ADHESION_LABEL, TAX_FREE_LABEL } from "@/content/legal/labels";
 import { PRIVACY } from "@/content/legal/privacy";
 import { REFUNDS } from "@/content/legal/refunds";
 import { TERMS } from "@/content/legal/terms";
@@ -10,6 +11,9 @@ import {
   PURCHASE_EXPIRY_DAYS,
   REPLAY_DELIVERY_HOURS,
   UNPAID_ORDER_RETENTION_DAYS,
+  UNUSED_POLICY_FROM,
+  UNUSED_REFUND_DAYS,
+  UNUSED_REMINDER_DAYS,
 } from "@/payments/policy";
 import { PORTAL_OAUTH_FLOW_MS, PORTAL_RECORD_RETENTION_MS, PORTAL_SESSION_MS } from "@/portal/policy";
 import en from "../../messages/en.json";
@@ -162,7 +166,7 @@ describe("the terms", () => {
     expect(spanish).toContain(`${REPLAY_DELIVERY_HOURS.vodRecorded} horas`);
     expect(spanish).toContain(`${REPLAY_DELIVERY_HOURS.tournamentReview} horas`);
     expect(spanish).toContain("Mercado Pago");
-    expect(spanish).toMatch(/No afiliado[^.]*Epic Games/);
+    expect(spanish).toMatch(/No está afiliado[^.]*Epic Games/);
     expect(spanish).toContain("Ventanilla Federal Única de Reclamos de Defensa del Consumidor");
     // Remite a la página de reembolsos y a los dos botones, con el nombre que les da la norma.
     expect(spanish).toContain("BOTÓN DE ARREPENTIMIENTO");
@@ -280,9 +284,121 @@ describe("the portal chat in the legal texts", () => {
     expect(section?.paragraphs[0]).toMatch(language);
   });
 
-  test.each(LOCALES)("the documents in %s were updated after the chat", (locale) => {
-    // La privacidad cambió de nuevo el 13 (Resend y el idioma de la cuenta); los términos, no.
-    expect(PRIVACY[locale].updatedOn).toBe("2026-11-13");
-    expect(TERMS[locale].updatedOn).toBe("2026-11-12");
+  test.each(LOCALES)("the three documents in %s carry the date the new rules start", (locale) => {
+    for (const name of DOCUMENT_NAMES) expect(DOCUMENTS[name][locale].updatedOn, name).toBe(UNUSED_POLICY_FROM);
+  });
+});
+
+describe("the labels that stay in their Argentine wording in every language", () => {
+  test("the three legal labels are the exact ones", () => {
+    expect(ADHESION_LABEL).toBe("Contratos de adhesión - Ley N° 24.240 de Defensa del Consumidor");
+    expect(TAX_FREE_LABEL).toBe("PRECIO SIN IMPUESTOS NACIONALES");
+    for (const catalog of Object.values(CATALOGS)) {
+      expect(catalog.Footer.withdrawal).toBe("BOTÓN DE ARREPENTIMIENTO");
+      expect(catalog.Footer.cancellation).toBe("BOTÓN DE BAJA DE SERVICIO");
+    }
+  });
+});
+
+describe("the new terms (consumer law, no extra steps)", () => {
+  const terms = textOf(TERMS.es);
+
+  test("no limit of liability, and the rights of the consumer are not touched", () => {
+    for (const locale of LOCALES) expect(textOf(TERMS[locale])).not.toMatch(/límites que permite la ley|limites que a lei permite|limits the law allows|limits that the law allows|limites que permite a lei/i);
+    expect(terms).not.toMatch(/Su responsabilidad tiene/);
+  });
+
+  test("in Spanish: thirty days to fix, claim where the buyer lives, results are no promise, never into the Epic account, parents' permission", () => {
+    expect(terms).toMatch(/30 días/);
+    expect(terms).toMatch(/sin costo/);
+    expect(terms).toMatch(/tribunales del lugar donde vivís/);
+    expect(terms).toMatch(/autoridad de defensa del consumidor/);
+    expect(terms).toMatch(/no son una promesa/i);
+    expect(terms).toMatch(/nunca entra a tu cuenta de Epic/);
+    expect(terms).toMatch(/permiso de sus padres/);
+    // Nadie tilda nada ni controla quién paga.
+    expect(terms).not.toMatch(/casilla|adulto responsable que hizo el pago/);
+  });
+
+  test.each(LOCALES)("in %s the thirty days and the parents' permission are there too", (locale) => {
+    const text = textOf(TERMS[locale]);
+
+    expect(text).toMatch(/\b30\b/);
+    expect(text).toMatch(locale === "es" ? /permiso de sus padres/ : locale === "pt" ? /permissão dos pais/ : /parents' permission/);
+  });
+
+  test.each(LOCALES)("in %s names PayPal for who pays from another country", (locale) => {
+    expect(textOf(TERMS[locale])).toMatch(/PayPal/);
+  });
+
+  test.each(LOCALES)("in %s carries the full Epic notice the footer shows", (locale) => {
+    expect(textOf(TERMS[locale])).toContain(CATALOGS[locale].Footer.epic);
+  });
+});
+
+describe("the new refund policy (unused purchases and absences)", () => {
+  const refunds = textOf(REFUNDS.es);
+
+  test("no purchase expires: a reminder at 120 days and everything back at 150", () => {
+    expect([UNUSED_REMINDER_DAYS, UNUSED_REFUND_DAYS]).toEqual([120, 150]);
+    expect(refunds).not.toMatch(/\bvence\b|\bvencen\b|vencimiento/i);
+    expect(refunds).toMatch(/120 días/);
+    expect(refunds).toMatch(/150 días/);
+    expect(refunds).toMatch(/Temporada Pro/);
+    expect(refunds).toMatch(/Mercado Pago/);
+  });
+
+  test("a cancellation after day 10 with nothing started gives everything back", () => {
+    expect(refunds).toMatch(/BOTÓN DE BAJA DE SERVICIO[^.]*después del día 10|después del día 10[^.]*BOTÓN DE BAJA DE SERVICIO/);
+    expect(refunds).toMatch(/todavía no empezó|sin empezar/);
+  });
+
+  test("the absences keep the current rule and its four exceptions", () => {
+    expect(refunds).toMatch(/24 horas/);
+    expect(refunds).toMatch(/15 minutos/);
+    expect(refunds).toMatch(/dentro de los 10 días[^.]*no cuenta como usada/i);
+    expect(refunds).toMatch(/corte[^.]*urgencia[^.]*ese mismo día[^.]*gratis/);
+    expect(refunds).toMatch(/una vez por compra/);
+    expect(refunds).toMatch(/segundo cuenta como usado|segundo cuenta como usada/);
+    expect(refunds).toMatch(/Tallami[^.]*otra sesión o el reembolso completo/);
+  });
+
+  test.each(LOCALES)("in %s keep the 120 and 150 days and the same count of sections", (locale) => {
+    const text = textOf(REFUNDS[locale]);
+
+    for (const number of [120, 150]) expect(text, String(number)).toMatch(new RegExp(`\\b${number}\\b`));
+    expect(REFUNDS[locale].sections.map(({ heading }) => heading)).toHaveLength(REFUNDS.es.sections.length);
+  });
+});
+
+describe("the new privacy policy", () => {
+  const LEGEND =
+    "LA AGENCIA DE ACCESO A LA INFORMACIÓN PÚBLICA, en su carácter de Órgano de Control de la Ley N° 25.326, tiene la atribución de atender las denuncias y reclamos que interpongan quienes resulten afectados en sus derechos por incumplimiento de las normas vigentes en materia de protección de datos personales.";
+
+  test.each(LOCALES)("in %s has the legend of the AAIP, word for word in Spanish", (locale) => {
+    expect(textOf(PRIVACY[locale])).toContain(LEGEND);
+  });
+
+  test.each(["pt", "en"] as const)("in %s the legend is followed, in its own paragraph, by a translation", (locale) => {
+    const paragraph = PRIVACY[locale].sections.flatMap(({ paragraphs }) => paragraphs).find((text) => text.includes(LEGEND)) ?? "";
+
+    expect(paragraph.length).toBeGreaterThan(LEGEND.length + 80);
+    expect(paragraph.startsWith(LEGEND)).toBe(true);
+  });
+
+  test.each(LOCALES)("in %s says the invoices go to ARCA, and that sales and invoices are kept for ten years", (locale) => {
+    const text = textOf(PRIVACY[locale]);
+
+    expect(text).toContain("ARCA");
+    expect(text).toMatch(/\b10\b/);
+  });
+
+  test("in Spanish the ten years and ARCA are told, and nobody confirms the age any more", () => {
+    const text = textOf(PRIVACY.es);
+
+    expect(text).toMatch(/10 años/);
+    expect(text).toMatch(/ARCA/);
+    expect(text).not.toMatch(/confirmaste que el pago lo hace un adulto/);
+    expect(text).not.toMatch(/el pago lo hace siempre un adulto responsable/);
   });
 });
