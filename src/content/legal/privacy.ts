@@ -1,4 +1,5 @@
-// Política de privacidad, en los tres idiomas. BORRADOR PARA EL ABOGADO. Dice lo que la web guarda
+// Política de privacidad, en los tres idiomas. Sigue la investigación del 2026-11-26 (`reports/Facturación
+// mensual y requisitos legales.md`, fuera de git) y las decisiones de Tallami. Dice lo que la web guarda
 // de verdad: las tablas de `src/db/schema.ts`, las cookies del portal (`src/portal/`) y la del idioma
 // (next-intl la pone solo al cambiar de idioma, y dura hasta cerrar el navegador). Si el código
 // empieza a guardar otra cosa, esta página cambia con él.

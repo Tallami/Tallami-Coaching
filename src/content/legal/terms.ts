@@ -1,6 +1,10 @@
-// Términos y condiciones, en los tres idiomas. BORRADOR PARA EL ABOGADO: sale del esquema de
-// catorce cláusulas del diseño de pagos (docs/superpowers/specs/2026-11-03-payments-mercadopago-design.md)
-// y de las reglas que aceptó Tallami. Antes de cobrar de verdad lo revisa un abogado.
+// Términos y condiciones, en los tres idiomas. Siguen la investigación del 2026-11-26
+// (`reports/Facturación mensual y requisitos legales.md`, fuera de git) y las decisiones de Tallami;
+// parten del esquema de catorce cláusulas del diseño de pagos
+// (docs/superpowers/specs/2026-11-03-payments-mercadopago-design.md) y de las reglas que aceptó Tallami.
+//
+// El aviso de Epic se importa del catálogo (`messages/*.json`, con `with { type: "json" }`, como en
+// todo `src/`): así el pie y los términos dicen exactamente lo mismo, con una sola fuente.
 //
 // Los números que el código hace cumplir (plazos de entrega, aviso y devolución de compras sin usar,
 // vencimiento de links) salen de `src/payments/policy.ts`; los que son reglas de Tallami sin código
@@ -53,7 +57,7 @@ export const TERMS: Record<Locale, LegalDocument> = {
           "VOD review en vivo: una sesión de 60 minutos en la que miran juntos tu partida y Tallami te corrige en el momento. El día y la hora se coordinan después de la compra.",
           "Plan de juego personalizado: un plan armado para tu forma de jugar y tus próximos torneos. Tallami te lo entrega en tu portal, y el plazo se coordina con vos después de la compra.",
           "Temporada Pro: coaching para tu dúo o trío durante toda la temporada. Se entra por aplicación (ver «Temporada Pro», más abajo).",
-          `Una compra hecha en esta web con Mercado Pago no tiene fecha límite. Si a los ${REMINDER_DAYS} días sigue sin usar, Tallami te escribe un aviso, y si a los ${REFUND_DAYS} días sigue sin usar, te devuelve todo lo que pagaste. Los detalles están en la página Reembolsos.`,
+          `Una compra de uno de los cuatro servicios hecha en esta web con Mercado Pago no caduca: si a los ${REMINDER_DAYS} días sigue sin usar, Tallami te escribe un aviso, y si a los ${REFUND_DAYS} días sigue sin usar, te devuelve todo lo que pagaste. La Temporada Pro se rige por el acuerdo de cada equipo. Los detalles están en la página Reembolsos.`,
           "El precio y la descripción de cada servicio son los que muestra la web en el momento de la compra.",
         ],
       },
@@ -100,7 +104,7 @@ export const TERMS: Record<Locale, LegalDocument> = {
         heading: "Arrepentimiento y reembolsos",
         paragraphs: [
           "Tenés 10 días corridos desde la compra para arrepentirte y pedir que te devuelvan todo, salvo que ya hayas usado el servicio: el análisis o el plan ya está en tu portal, o la sesión en vivo ya empezó. Este derecho no se puede renunciar.",
-          "Para pedirlo, usá el BOTÓN DE ARREPENTIMIENTO, al pie de cada página. Para dar de baja un servicio, usá el BOTÓN DE BAJA DE SERVICIO: si pasaron más de 10 días y el trabajo todavía no empezó, también te devuelven todo. En los dos casos recibís un código de tu pedido.",
+          "Para pedirlo, usá el BOTÓN DE ARREPENTIMIENTO, que está arriba de cada página y también al pie. Para dar de baja un servicio, usá el BOTÓN DE BAJA DE SERVICIO: si pasaron más de 10 días y el trabajo todavía no empezó, también te devuelven todo. En los dos casos recibís un código de tu pedido.",
           "Cuándo cuenta como usado cada servicio y cómo se devuelve el dinero lo explica la página Reembolsos, que es parte de estos términos. Tiene un enlace al pie de cada página.",
         ],
       },
@@ -174,7 +178,7 @@ export const TERMS: Record<Locale, LegalDocument> = {
           "VOD review ao vivo: uma sessão de 60 minutos em que vocês assistem juntos à sua partida e o Tallami corrige você na hora. O dia e o horário são combinados depois da compra.",
           "Plano de jogo personalizado: um plano montado para o seu jeito de jogar e para os seus próximos torneios. O Tallami entrega no seu portal, e o prazo é combinado com você depois da compra.",
           "Temporada Pro: coaching para a sua dupla ou trio durante toda a temporada. A entrada é por candidatura (veja “Temporada Pro”, mais abaixo).",
-          `Uma compra feita neste site com Mercado Pago não tem data-limite. Se aos ${REMINDER_DAYS} dias ela continuar sem uso, o Tallami envia um aviso, e se aos ${REFUND_DAYS} dias continuar sem uso, ele devolve tudo o que você pagou. Os detalhes estão na página Reembolsos.`,
+          `Uma compra de um dos quatro serviços feita neste site com Mercado Pago não expira: se aos ${REMINDER_DAYS} dias ela continuar sem uso, o Tallami envia um aviso, e se aos ${REFUND_DAYS} dias continuar sem uso, ele devolve tudo o que você pagou. A Temporada Pro segue o acordo de cada equipe. Os detalhes estão na página Reembolsos.`,
           "O preço e a descrição de cada serviço são os que o site mostra no momento da compra.",
         ],
       },
@@ -221,7 +225,7 @@ export const TERMS: Record<Locale, LegalDocument> = {
         heading: "Arrependimento e reembolsos",
         paragraphs: [
           "Você tem 10 dias corridos a partir da compra para se arrepender e pedir a devolução de tudo, a menos que você já tenha usado o serviço: a análise ou o plano já está no seu portal, ou a sessão ao vivo já começou. Esse direito não pode ser renunciado.",
-          "Para pedir, use o BOTÓN DE ARREPENTIMIENTO, no rodapé de cada página. Para cancelar um serviço, use o BOTÓN DE BAJA DE SERVICIO: se passaram mais de 10 dias e o trabalho ainda não começou, você também recebe tudo de volta. Nos dois casos você recebe um código do seu pedido.",
+          "Para pedir, use o BOTÓN DE ARREPENTIMIENTO, que fica no alto de cada página e também no rodapé. Para cancelar um serviço, use o BOTÓN DE BAJA DE SERVICIO: se passaram mais de 10 dias e o trabalho ainda não começou, você também recebe tudo de volta. Nos dois casos você recebe um código do seu pedido.",
           "Quando cada serviço conta como usado e como o dinheiro é devolvido está na página Reembolsos, que faz parte destes termos. O link está no rodapé de cada página.",
         ],
       },
@@ -295,7 +299,7 @@ export const TERMS: Record<Locale, LegalDocument> = {
           "Live VOD review: a 60-minute session where you watch your game together and Tallami corrects you in the moment. The day and time are set after the purchase.",
           "Custom game plan: a plan built around how you play and your upcoming tournaments. Tallami delivers it in your portal, on a timeline agreed with you after the purchase.",
           "Temporada Pro: coaching for your duo or trio for the whole season. Entry is by application (see “Temporada Pro” below).",
-          `A purchase made on this site with Mercado Pago has no deadline. If it is still unused at ${REMINDER_DAYS} days, Tallami sends you a reminder, and if it is still unused at ${REFUND_DAYS} days, he refunds everything you paid. The details are on the Refunds page.`,
+          `A purchase of one of the four services made on this site with Mercado Pago does not expire: if it is still unused at ${REMINDER_DAYS} days, Tallami sends you a reminder, and if it is still unused at ${REFUND_DAYS} days, he refunds everything you paid. Temporada Pro follows each team's agreement. The details are on the Refunds page.`,
           "The price and description of each service are the ones the site shows at the time of purchase.",
         ],
       },
@@ -342,7 +346,7 @@ export const TERMS: Record<Locale, LegalDocument> = {
         heading: "Withdrawal and refunds",
         paragraphs: [
           "You have 10 calendar days from the purchase to change your mind and get everything back, unless you have already used the service: the analysis or the plan is already in your portal, or the live session has already started. This right cannot be waived.",
-          "To ask for it, use the BOTÓN DE ARREPENTIMIENTO (withdrawal button) at the bottom of every page. To cancel a service, use the BOTÓN DE BAJA DE SERVICIO (cancellation button): if more than 10 days have passed and the work has not started, you also get everything back. Either way you get a code for your request.",
+          "To ask for it, use the BOTÓN DE ARREPENTIMIENTO (withdrawal button), at the top of every page and also at the bottom. To cancel a service, use the BOTÓN DE BAJA DE SERVICIO (cancellation button): if more than 10 days have passed and the work has not started, you also get everything back. Either way you get a code for your request.",
           "When each service counts as used and how the money is returned are explained on the Refunds page, which is part of these terms. It's linked at the bottom of every page.",
         ],
       },

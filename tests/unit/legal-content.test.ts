@@ -8,7 +8,6 @@ import type { LegalDocument } from "@/content/legal/types";
 import { routing, type Locale } from "@/i18n/routing";
 import {
   PUBLIC_RECORD_RETENTION_MONTHS,
-  PURCHASE_EXPIRY_DAYS,
   REPLAY_DELIVERY_HOURS,
   UNPAID_ORDER_RETENTION_DAYS,
   UNUSED_POLICY_FROM,
@@ -20,8 +19,8 @@ import en from "../../messages/en.json";
 import es from "../../messages/es.json";
 import pt from "../../messages/pt.json";
 
-// Términos, reembolsos y privacidad son borradores para el abogado, pero se publican: tienen que
-// decir lo que la web hace de verdad, con los números del código, y nunca lo que la norma prohíbe
+// Términos, reembolsos y privacidad siguen la investigación del 2026-11-26 y las decisiones de
+// Tallami (sin abogado): se publican, así que tienen que decir lo que la web hace de verdad, con los números del código, y nunca lo que la norma prohíbe
 // (renunciar al arrepentimiento) ni lo que Tallami no quiere mostrar (su email, su CUIT, su dirección).
 // Las mismas reglas valen para todos los textos del sitio (`messages/*.json`).
 
@@ -155,12 +154,12 @@ describe("the terms", () => {
     expect(TERMS.es.sections).toHaveLength(14);
   });
 
-  test("in Spanish name the seller and every rule with its number", () => {
+  test("in Spanish name the seller and every rule with its number (the unused-purchase refund day among them)", () => {
     expect(spanish).toContain("Tomás Allami");
     expect(spanish).toContain("«Tallami»");
     expect(spanish).toMatch(/\b10 días\b/);
     expect(spanish).toMatch(/\b13 años\b/);
-    expect(spanish).toContain(`${PURCHASE_EXPIRY_DAYS} días`);
+    expect(spanish).toContain(`${UNUSED_REFUND_DAYS} días`);
     expect(spanish).toMatch(/\b24 horas\b/);
     expect(spanish).toMatch(/\b15 minutos\b/);
     expect(spanish).toContain(`${REPLAY_DELIVERY_HOURS.vodRecorded} horas`);
@@ -178,14 +177,14 @@ describe("the terms", () => {
     for (const name of ["Tomás Allami", "Tallami", "Mercado Pago", "Epic Games", "Discord", "Google", "YouTube"]) {
       expect(text, name).toContain(name);
     }
-    for (const number of [10, 13, 15, 24, PURCHASE_EXPIRY_DAYS, REPLAY_DELIVERY_HOURS.vodRecorded, REPLAY_DELIVERY_HOURS.tournamentReview]) {
+    for (const number of [10, 13, 15, 24, UNUSED_REFUND_DAYS, REPLAY_DELIVERY_HOURS.vodRecorded, REPLAY_DELIVERY_HOURS.tournamentReview]) {
       expect(text, String(number)).toMatch(new RegExp(`\\b${number}\\b`));
     }
   });
 });
 
 describe("the refund policy", () => {
-  test("in Spanish has the 10 days, when each service counts as used, the session rules, the expiry and how the money goes back", () => {
+  test("in Spanish has the 10 days, when each service counts as used, the session rules, the refund day of unused purchases and how the money goes back", () => {
     const spanish = textOf(REFUNDS.es);
 
     expect(spanish).toMatch(/\b10 días\b/);
@@ -194,7 +193,7 @@ describe("the refund policy", () => {
     }
     expect(spanish).toMatch(/\b24 horas\b/);
     expect(spanish).toMatch(/\b15 minutos\b/);
-    expect(spanish).toContain(`${PURCHASE_EXPIRY_DAYS} días`);
+    expect(spanish).toContain(`${UNUSED_REFUND_DAYS} días`);
     expect(spanish).toContain("Mercado Pago");
     expect(spanish).toMatch(/pesos/);
     expect(spanish).toContain("BOTÓN DE ARREPENTIMIENTO");
@@ -202,7 +201,7 @@ describe("the refund policy", () => {
 
   test.each(LOCALES)("in %s keep the numbers and the button name", (locale) => {
     const text = textOf(REFUNDS[locale]);
-    for (const number of [10, 15, 24, PURCHASE_EXPIRY_DAYS]) expect(text, String(number)).toMatch(new RegExp(`\\b${number}\\b`));
+    for (const number of [10, 15, 24, UNUSED_REFUND_DAYS]) expect(text, String(number)).toMatch(new RegExp(`\\b${number}\\b`));
     expect(text).toContain("Mercado Pago");
     expect(text).toContain("BOTÓN DE ARREPENTIMIENTO");
   });
@@ -325,6 +324,31 @@ describe("the new terms (consumer law, no extra steps)", () => {
 
     expect(text).toMatch(/\b30\b/);
     expect(text).toMatch(locale === "es" ? /permiso de sus padres/ : locale === "pt" ? /permissão dos pais/ : /parents' permission/);
+  });
+
+  test.each(LOCALES)("in %s the 120 and 150 days apply to the four services only: Temporada Pro follows each team's agreement", (locale) => {
+    const paragraph = TERMS[locale].sections.flatMap(({ paragraphs }) => paragraphs).find((text) => text.includes(String(UNUSED_REFUND_DAYS))) ?? "";
+
+    expect(paragraph).toMatch(locale === "es" ? /cuatro servicios/ : locale === "pt" ? /quatro serviços/ : /four services/);
+    expect(paragraph).toMatch(
+      locale === "es" ? /Temporada Pro se rige por el acuerdo de cada equipo/ : locale === "pt" ? /Temporada Pro segue o acordo de cada equipe/ : /Temporada Pro follows each team's agreement/,
+    );
+    expect(paragraph).toContain(String(UNUSED_REMINDER_DAYS));
+  });
+
+  test.each(LOCALES)("in %s the claim before the authority or the courts of the place where the buyer lives is there", (locale) => {
+    expect(textOf(TERMS[locale])).toMatch(
+      locale === "es" ? /tribunales del lugar donde vivís/ : locale === "pt" ? /tribunais do lugar onde você mora/ : /courts of the place where you live/,
+    );
+  });
+
+  test.each(LOCALES)("in %s the withdrawal button is said to be at the top of every page and at the bottom", (locale) => {
+    const text = textOf(TERMS[locale]);
+
+    expect(text).toMatch(locale === "es" ? /arriba de cada página y también al pie/ : locale === "pt" ? /alto de cada página e também no rodapé/ : /top of every page and also at the bottom/);
+    expect(CATALOGS[locale].Faq.items.withdrawal.answer).toMatch(
+      locale === "es" ? /arriba de cada página y también al pie/ : locale === "pt" ? /alto de cada página e também no rodapé/ : /top of every page and also at the bottom/,
+    );
   });
 
   test.each(LOCALES)("in %s names PayPal for who pays from another country", (locale) => {

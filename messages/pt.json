@@ -137,7 +137,7 @@
       },
       "withdrawal": {
         "question": "Posso desistir da compra?",
-        "answer": "Sim. Você tem 10 dias a partir da compra para pedir o reembolso, a menos que você já tenha usado o serviço: a análise ou o plano já está no seu portal, ou a sessão ao vivo já começou. Use o BOTÓN DE ARREPENTIMIENTO, no rodapé da página. Eu devolvo pelo Mercado Pago o que você pagou em pesos. Passados os 10 dias, se eu ainda não comecei o trabalho, você pode pedir o cancelamento com o BOTÓN DE BAJA DE SERVICIO e eu devolvo tudo. Se aos 120 dias a sua compra continuar sem uso, eu aviso, e se aos 150 dias continuar sem uso, eu devolvo tudo."
+        "answer": "Sim. Você tem 10 dias a partir da compra para pedir o reembolso, a menos que você já tenha usado o serviço: a análise ou o plano já está no seu portal, ou a sessão ao vivo já começou. Use o BOTÓN DE ARREPENTIMIENTO, que fica no alto de cada página e também no rodapé. Eu devolvo pelo Mercado Pago o que você pagou em pesos. Passados os 10 dias, se eu ainda não comecei o trabalho, você pode pedir o cancelamento com o BOTÓN DE BAJA DE SERVICIO e eu devolvo tudo. Se aos 120 dias a sua compra continuar sem uso, eu aviso, e se aos 150 dias continuar sem uso, eu devolvo tudo."
       },
       "results": {
         "question": "Você garante resultados?",

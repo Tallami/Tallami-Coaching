@@ -137,7 +137,7 @@
       },
       "withdrawal": {
         "question": "¿Me puedo arrepentir de la compra?",
-        "answer": "Sí. Tenés 10 días desde la compra para pedir el reembolso, salvo que ya hayas usado el servicio: el análisis o el plan ya está en tu portal, o la sesión en vivo ya empezó. Usá el BOTÓN DE ARREPENTIMIENTO, al pie de la página. Te devuelvo por Mercado Pago lo que pagaste en pesos. Pasados los 10 días, si todavía no empecé el trabajo, podés pedir la baja con el BOTÓN DE BAJA DE SERVICIO y te devuelvo todo. Si a los 120 días tu compra sigue sin usar, te aviso, y si a los 150 días sigue sin usar, te devuelvo todo."
+        "answer": "Sí. Tenés 10 días desde la compra para pedir el reembolso, salvo que ya hayas usado el servicio: el análisis o el plan ya está en tu portal, o la sesión en vivo ya empezó. Usá el BOTÓN DE ARREPENTIMIENTO, que está arriba de cada página y también al pie. Te devuelvo por Mercado Pago lo que pagaste en pesos. Pasados los 10 días, si todavía no empecé el trabajo, podés pedir la baja con el BOTÓN DE BAJA DE SERVICIO y te devuelvo todo. Si a los 120 días tu compra sigue sin usar, te aviso, y si a los 150 días sigue sin usar, te devuelvo todo."
       },
       "results": {
         "question": "¿Me garantizás resultados?",

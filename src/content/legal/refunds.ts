@@ -1,7 +1,7 @@
-// Reembolsos y arrepentimiento, en los tres idiomas. BORRADOR PARA EL ABOGADO: las reglas son las
-// que aceptó Tallami (diseño de pagos, "Reglas aceptadas") y las de las compras sin usar y las
-// ausencias del diseño de facturación y textos legales (2026-11-27). El abogado confirma, sobre todo,
-// cuándo cuenta como usado cada servicio, la regla de los 15 minutos y sus excepciones.
+// Reembolsos y arrepentimiento, en los tres idiomas. Siguen la investigación del 2026-11-26
+// (`reports/Facturación mensual y requisitos legales.md`, fuera de git) y las decisiones de Tallami:
+// las reglas son las que aceptó (diseño de pagos, "Reglas aceptadas") y las de las compras sin usar y
+// las ausencias del diseño de facturación y textos legales (2026-11-27).
 //
 // Los 120 y 150 días salen de `src/payments/policy.ts` (los mismos que cumple la tarea diaria); los 10
 // días, las 24 horas y los 15 minutos son reglas sin código y van escritos, como en las preguntas
@@ -62,7 +62,7 @@ export const REFUNDS: Record<Locale, LegalDocument> = {
       {
         heading: "Compras sin usar",
         paragraphs: [
-          "Una compra hecha en esta web con Mercado Pago no tiene fecha límite. «Sin usar» quiere decir cobrada y todavía sin entregar: no mandaste los códigos de replay, no hay fecha de sesión y Tallami no cargó ninguna entrega.",
+          "Una compra hecha en esta web con Mercado Pago no caduca: si no se usa en 150 días, se devuelve el dinero. «Sin usar» quiere decir cobrada y todavía sin entregar: no mandaste los códigos de replay, no hay fecha de sesión y Tallami no cargó ninguna entrega.",
           `A los ${REMINDER_DAYS} días sin usar, Tallami te escribe un aviso por email para coordinar por el chat del portal.`,
           `A los ${REFUND_DAYS} días sin usar, Tallami te devuelve todo lo que pagaste.`,
           "Vale para las compras de los cuatro servicios pagadas en esta web con Mercado Pago desde el 27 de noviembre de 2026. La Temporada Pro se rige por el acuerdo de cada equipo.",
@@ -122,7 +122,7 @@ export const REFUNDS: Record<Locale, LegalDocument> = {
       {
         heading: "Compras não usadas",
         paragraphs: [
-          "Uma compra feita neste site com Mercado Pago não tem data-limite. “Sem uso” quer dizer paga e ainda sem entrega: você não enviou os códigos de replay, não há data de sessão e o Tallami não subiu nenhuma entrega.",
+          "Uma compra feita neste site com Mercado Pago não expira: se não for usada em 150 dias, o dinheiro é devolvido. “Sem uso” quer dizer paga e ainda sem entrega: você não enviou os códigos de replay, não há data de sessão e o Tallami não subiu nenhuma entrega.",
           `Aos ${REMINDER_DAYS} dias sem uso, o Tallami envia um aviso por e-mail para combinarem pelo chat do portal.`,
           `Aos ${REFUND_DAYS} dias sem uso, o Tallami devolve tudo o que você pagou.`,
           "Vale para as compras dos quatro serviços pagas neste site com Mercado Pago a partir de 27 de novembro de 2026. A Temporada Pro segue o acordo de cada equipe.",
@@ -182,7 +182,7 @@ export const REFUNDS: Record<Locale, LegalDocument> = {
       {
         heading: "Unused purchases",
         paragraphs: [
-          "A purchase made on this site with Mercado Pago has no deadline. “Unused” means paid but not yet delivered: you haven't sent the replay codes, there is no session date and Tallami hasn't uploaded any delivery.",
+          "A purchase made on this site with Mercado Pago does not expire: if it isn't used within 150 days, the money is refunded. “Unused” means paid but not yet delivered: you haven't sent the replay codes, there is no session date and Tallami hasn't uploaded any delivery.",
           `At ${REMINDER_DAYS} days unused, Tallami sends you a reminder by email so you can arrange things in the portal chat.`,
           `At ${REFUND_DAYS} days unused, Tallami refunds everything you paid.`,
           "This applies to purchases of the four services paid on this site with Mercado Pago from November 27, 2026. Temporada Pro follows each team's agreement.",

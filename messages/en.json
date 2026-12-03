@@ -137,7 +137,7 @@
       },
       "withdrawal": {
         "question": "Can I change my mind about a purchase?",
-        "answer": "Yes. You have 10 days from the purchase to ask for a refund, unless you have already used the service: the analysis or the plan is already in your portal, or the live session has already started. Use the BOTÓN DE ARREPENTIMIENTO (withdrawal button) at the bottom of the page. I refund what you paid in pesos through Mercado Pago. After the 10 days, if I haven't started the work yet, you can ask to cancel with the BOTÓN DE BAJA DE SERVICIO (cancellation button) and I refund everything. If your purchase is still unused at 120 days, I'll let you know, and if it is still unused at 150 days, I refund everything."
+        "answer": "Yes. You have 10 days from the purchase to ask for a refund, unless you have already used the service: the analysis or the plan is already in your portal, or the live session has already started. Use the BOTÓN DE ARREPENTIMIENTO (withdrawal button), at the top of every page and also at the bottom. I refund what you paid in pesos through Mercado Pago. After the 10 days, if I haven't started the work yet, you can ask to cancel with the BOTÓN DE BAJA DE SERVICIO (cancellation button) and I refund everything. If your purchase is still unused at 120 days, I'll let you know, and if it is still unused at 150 days, I refund everything."
       },
       "results": {
         "question": "Do you guarantee results?",
