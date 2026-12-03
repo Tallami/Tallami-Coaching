@@ -134,6 +134,11 @@ export const sales = pgTable(
     replayCodesSentAt: timestamptz("replay_codes_sent_at"),
     /** Cuándo se le avisó al alumno que la compra sigue sin usar; `null` si todavía no. */
     unusedReminderSentAt: timestamptz("unused_reminder_sent_at"),
+    /**
+     * Cuándo Tallami dijo que este reembolso parcial o contracargo no necesita nota de crédito (por ejemplo, ganó la
+     * disputa): sale de "Notas de crédito por emitir" y no vuelve por el mismo hecho. `null` si no lo descartó.
+     */
+    creditNoteDismissedAt: timestamptz("credit_note_dismissed_at"),
     createdAt: timestamptz("created_at").notNull().defaultNow(),
     updatedAt: timestamptz("updated_at")
       .notNull()

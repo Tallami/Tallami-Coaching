@@ -14,6 +14,8 @@ import { formatMoney } from "@/lib/money";
 export interface IssuingInfo {
   /** Cuántas ventas puede facturar "Emitir todas" (de a tandas). */
   issuableCount: number;
+  /** Los comprobantes pendientes en ARCA: sus ventas no están en esta lista, están arriba. */
+  pendingCount: number;
 }
 
 interface UninvoicedSectionProps {
@@ -34,7 +36,7 @@ const MARKING_DESCRIPTION =
   "Ventas cobradas o entregadas que todavía no marcaste como facturadas, por fecha de cobro. El panel no emite facturas: acá anotás las que ya hiciste en ARCA. «No requiere factura» saca las ventas de la lista sin anotar ninguna.";
 
 const ISSUING_DESCRIPTION =
-  "Ventas cobradas que no tienen factura: las cargadas a mano y las de la web que ya pasaron los 10 días de la tarea diaria. A las de alumnos de Argentina o sin país les emitís la Factura C desde acá; las del exterior llevan Factura E, que hacés en ARCA y anotás con el formulario (como las facturas hechas a mano). «No requiere factura» saca las ventas de la lista sin anotar ninguna.";
+  "Ventas cobradas que no tienen factura: las cargadas a mano y las de la web que todavía no salieron con la suya (la emiten solos el aviso de pago y la tarea diaria, pero acá también la podés emitir). A las de alumnos de Argentina o sin país les emitís la Factura C desde acá; las del exterior llevan Factura E, que hacés en ARCA y anotás con el formulario (como las facturas hechas a mano). «No requiere factura» saca las ventas de la lista sin anotar ninguna.";
 
 /**
  * Lo cobrado que falta facturar, por mes de cobro, con los totales en pesos y
@@ -50,6 +52,7 @@ export function UninvoicedSection({ data, action, savedNotice, issuing, embedded
   const listKey = groups.flatMap((group) => group.rows.map((row) => row.id)).join(",");
   const description = issuing ? ISSUING_DESCRIPTION : MARKING_DESCRIPTION;
 
+  const hasPendingElsewhere = issuing !== undefined && issuing.pendingCount > 0;
   const body =
     uninvoiced.count === 0 ? (
       <>
@@ -59,13 +62,23 @@ export function UninvoicedSection({ data, action, savedNotice, issuing, embedded
             {savedNotice}
           </Notice>
         ) : null}
-        <p className="flex items-center gap-2 text-[1.0625rem] font-bold">
-          <CircleCheckIcon className="size-5 shrink-0 text-ok-ink" aria-hidden="true" />
-          Todo lo cobrado está facturado.
-        </p>
-        <p className="mt-1 max-w-prose text-ink-2">
-          Cuando cobres una venta nueva aparece acá hasta que la marques como facturada o como «No requiere factura».
-        </p>
+        {hasPendingElsewhere ? (
+          <p className="max-w-prose text-[1.0625rem] font-bold">
+            No hay ventas sin comprobante. Las facturas que ARCA todavía no autorizó están arriba, en «Comprobantes
+            pendientes en ARCA».
+          </p>
+        ) : (
+          <>
+            <p className="flex items-center gap-2 text-[1.0625rem] font-bold">
+              <CircleCheckIcon className="size-5 shrink-0 text-ok-ink" aria-hidden="true" />
+              Todo lo cobrado está facturado.
+            </p>
+            <p className="mt-1 max-w-prose text-ink-2">
+              Cuando cobres una venta nueva aparece acá hasta que la marques como facturada o como «No requiere
+              factura».
+            </p>
+          </>
+        )}
       </>
     ) : (
       <>

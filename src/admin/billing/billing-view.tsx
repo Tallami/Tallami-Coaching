@@ -42,22 +42,22 @@ interface BillingViewProps {
 export function BillingView({ data, invoiceAction, savedNotice, invoicing }: BillingViewProps) {
   const status = invoicing ? <InvoicingStatus status={invoicing.status} pendingCount={invoicing.pending.length} /> : null;
 
-  if (!data.hasIncome) {
-    return (
-      <>
-        {status}
-        <EmptyState
-          title="Todavía no hay ventas cobradas"
-          description="Cada venta cobrada aparece acá hasta que la marques como facturada, y suma al medidor del monotributo. Cargá una y empezás."
-          action={
-            <Button asChild>
-              <Link href={ADMIN_ROUTES.newSale}>Cargá tu primera venta</Link>
-            </Button>
-          }
-        />
-      </>
-    );
-  }
+  const empty = (
+    <EmptyState
+      title="Todavía no hay ventas cobradas"
+      description="Cada venta cobrada aparece acá hasta que la marques como facturada, y suma al medidor del monotributo. Cargá una y empezás."
+      action={
+        <Button asChild>
+          <Link href={ADMIN_ROUTES.newSale}>Cargá tu primera venta</Link>
+        </Button>
+      }
+    />
+  );
+
+  // Sin ventas cobradas la pantalla de siempre es solo la invitación a cargar la primera. Con la facturación
+  // automática, el estado, "Para revisar" y los comprobantes emitidos se ven igual: una venta cobrada y devuelta
+  // puede dejar una nota de crédito pendiente o una factura autorizada sin que quede ingreso en pie.
+  if (!data.hasIncome && !invoicing) return empty;
 
   return (
     <>
@@ -74,11 +74,17 @@ export function BillingView({ data, invoiceAction, savedNotice, invoicing }: Bil
       ) : (
         <UninvoicedSection data={data} action={invoiceAction} savedNotice={savedNotice} />
       )}
-      <MonthlyBilling months={data.months} total={data.total} className="mb-6" />
-      <div className="grid items-start gap-6 grid-cols-2 narrow:grid-cols-1">
-        <MonotributoCard data={data} />
-        <ExportCard defaults={data.exportDefaults} invoiceStatus={data.exportInvoiceStatus ?? undefined} />
-      </div>
+      {data.hasIncome ? (
+        <>
+          <MonthlyBilling months={data.months} total={data.total} className="mb-6" />
+          <div className="grid items-start gap-6 grid-cols-2 narrow:grid-cols-1">
+            <MonotributoCard data={data} />
+            <ExportCard defaults={data.exportDefaults} invoiceStatus={data.exportInvoiceStatus ?? undefined} />
+          </div>
+        </>
+      ) : (
+        empty
+      )}
     </>
   );
 }

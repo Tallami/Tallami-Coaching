@@ -1,16 +1,21 @@
 // Lo que el panel de Facturación hace con los comprobantes electrónicos, sin la sesión ni el formulario: emitir a
 // mano la Factura C de una venta (o de todas las que se pueden), emitir una nota de crédito por un reembolso
-// parcial o un contracargo, reintentar los pendientes y compartir un comprobante con el alumno. Las acciones del
-// servidor (`src/app/admin/facturacion/comprobantes-actions.ts`) piden la sesión y llaman a estas funciones; vivir
-// acá permite probarlas con una base de prueba y un emisor en memoria.
+// parcial o un contracargo (o decir que no hace falta), reintentar los pendientes y compartir un comprobante con el
+// alumno. Las acciones del servidor (`src/app/admin/facturacion/comprobantes-actions.ts`) piden la sesión y llaman
+// a estas funciones; vivir acá permite probarlas con una base de prueba y un emisor en memoria.
 //
 // Una venta, una factura: toda emisión pasa por las funciones de `src/invoicing/vouchers.ts` (con el turno y los
-// índices únicos de la base), así que un doble clic, dos administradores o un reintento no hacen dos facturas ni
-// dos notas de crédito. Acá además se revisa, del lado del servidor, que lo pedido tenga sentido y se dice por qué
-// no si no lo tiene.
+// índices únicos de la base), así que un doble clic, dos administradores o un reintento no hacen dos facturas.
+// Con las notas de crédito parciales el formulario manda además lo que anulaban las notas de esa factura cuando se
+// dibujó, y se compara adentro de la transacción que arma la nota (`creditSale`): si cambió, no se emite nada.
+//
+// El orden importa por las fechas: ARCA no acepta un comprobante con fecha anterior a la del último de su tipo, y
+// uno fuera de término sale con la de hoy. Por eso antes de emitir algo se reintentan los pendientes (los más
+// viejos primero, como hace el aviso de pago) y un lote emite primero las ventas en término, de la más vieja a la
+// más nueva, y al final las demás.
 //
 // Lo que se devuelve es un `PanelOutcome`: el aviso que muestra la pantalla (`ok`, `warn` si quedó pendiente en
-// ARCA o `error` si no se hizo) y, en la nota de crédito, el error del campo del monto.
+// ARCA o `error` si no se hizo) y, en la nota de crédito, el error del campo del monto. Ningún motivo lleva el CUIT.
 
 import { and, eq } from "drizzle-orm";
 import { INCOME_STATUSES } from "@/admin/catalog";
@@ -19,6 +24,7 @@ import type { Db } from "@/db/client";
 import { customers, electronicVouchers, sales } from "@/db/schema";
 import { isUuid } from "@/db/uuid";
 import type { InvoicingConfig } from "@/invoicing/config";
+import { cleanErrorText, cuitForms } from "@/invoicing/errors";
 import type { VoucherIssuer } from "@/invoicing/issuer";
 import {
   creditSale,
@@ -29,8 +35,10 @@ import {
   type VoucherRow,
 } from "@/invoicing/vouchers";
 import { InvalidAmountError, formatMoney, parseAmountToMinor } from "@/lib/money";
-import { listIssuableSaleIds, ELECTRONIC_INVOICE_MESSAGES } from "./invoicing";
+import { BINDING_ENVIRONMENTS, ELECTRONIC_INVOICE_MESSAGES, listIssuableSaleIds } from "./invoicing";
+import { isLocalCustomer } from "./local-customer";
 import {
+  VOUCHER_KIND_LABELS,
   electronicInvoiceState,
   formatVoucherNumber,
   listCreditsDue,
@@ -54,8 +62,9 @@ export interface PanelOutcome {
 /** Cuántas facturas emite "Emitir todas" por clic: una corrida tiene que terminar. */
 export const MANUAL_ISSUE_BATCH = 20;
 
-const KIND_LABELS = { invoice: "Factura C", credit_note: "Nota de crédito C" } as const;
 const NOT_FOUND = "No encontramos esa venta. Recargá la página y volvé a intentar.";
+const STALE_FORM =
+  "Ya hay otra nota de crédito para esta venta (o cambió desde que abriste la página): recargá la página para ver lo que quedó y volvé a intentar.";
 
 const ok = (message: string): PanelOutcome => ({ tone: "ok", message });
 const warn = (message: string): PanelOutcome => ({ tone: "warn", message });
@@ -75,17 +84,22 @@ function numberOf(row: VoucherRow): string {
   return formatVoucherNumber(row.pointOfSale, row.number ?? 0);
 }
 
+/** Un motivo de ARCA sin el CUIT del emisor (con o sin guiones): ese dato va solo en el PDF. */
+export function maskedReason(reason: string, config: Pick<InvoicingConfig, "cuit">): string {
+  return cleanErrorText(reason, cuitForms(config.cuit));
+}
+
 /** Por qué un comprobante quedó pendiente, para el aviso. */
-function reasonOf(row: VoucherRow): string {
-  return row.lastError ?? "está esperando su turno de emisión";
+function reasonOf(row: VoucherRow, config: InvoicingConfig): string {
+  return row.lastError ? maskedReason(row.lastError, config) : "está esperando su turno de emisión";
 }
 
 /** Cómo quedó un comprobante recién pedido, como aviso. */
-function describeVoucher(row: VoucherRow | null, failure: string): PanelOutcome {
+function describeVoucher(row: VoucherRow | null, failure: string, config: InvoicingConfig): PanelOutcome {
   if (row === null) return refused(failure);
-  if (row.status === "authorized") return ok(`${KIND_LABELS[row.kind]} ${numberOf(row)} emitida en ARCA.`);
+  if (row.status === "authorized") return ok(`${VOUCHER_KIND_LABELS[row.kind]} ${numberOf(row)} emitida en ARCA.`);
   return warn(
-    `${KIND_LABELS[row.kind]} pendiente en ARCA (${reasonOf(row)}). Queda en «Para revisar» para reintentarla.`,
+    `${VOUCHER_KIND_LABELS[row.kind]} pendiente en ARCA (${reasonOf(row, config)}). Queda en «Para revisar» para reintentarla.`,
   );
 }
 
@@ -100,15 +114,21 @@ function manualInvoiceProblem(
     return `La venta tiene fecha de cobro del ${formatDay(sale.paidOn)}: se puede facturar desde ese día.`;
   }
   if (sale.invoiceStatus !== "pending") return "La venta ya está marcada como facturada o como «No requiere factura».";
-  if (sale.country !== null && sale.country !== "AR") {
+  if (!isLocalCustomer(sale.country)) {
     return "Es una venta de un alumno del exterior. Factura E: hacela en ARCA y anotala en la lista de «Por facturar».";
   }
   return null;
 }
 
+/** Los ambientes cuyo comprobante de factura impide emitir otro: el de ahora (por el índice único) y los de verdad. */
+function invoiceEnvironments(config: InvoicingConfig) {
+  return [...new Set([config.environment, ...BINDING_ENVIRONMENTS])];
+}
+
 /**
  * Emite la Factura C de una venta cobrada, sin factura, de un alumno de Argentina o sin país. Con un comprobante
- * ya anotado (autorizado o pendiente) no emite otro: lo dice.
+ * ya anotado (autorizado o pendiente) no emite otro: lo dice. Antes reintenta los pendientes, para que ninguna
+ * factura más vieja salga con una fecha posterior por haberla emitido después.
  */
 export async function issueManualInvoice(
   db: Db,
@@ -129,18 +149,31 @@ export async function issueManualInvoice(
     .innerJoin(customers, eq(customers.id, sales.customerId))
     .where(eq(sales.id, id));
   if (!sale) return refused(NOT_FOUND);
-  const state = await electronicInvoiceState(db, id, emitter.config.environment);
+  const state = await electronicInvoiceState(db, id, invoiceEnvironments(emitter.config));
   if (state !== null) return refused(ELECTRONIC_INVOICE_MESSAGES[state]);
   const problem = manualInvoiceProblem(sale, todayInArgentina(now));
   if (problem !== null) return refused(problem);
+  await retryPendingVouchers(db, emitter.issuer, emitter.config, now);
   const row = await invoiceSale(db, emitter.issuer, emitter.config, id, now);
-  return describeVoucher(row, "No pudimos emitir la factura. Probá de nuevo en unos minutos.");
+  return describeVoucher(row, "No pudimos emitir la factura. Probá de nuevo en unos minutos.", emitter.config);
+}
+
+/** El nombre del alumno de una venta, para decir de cuál se trata. */
+async function studentOf(db: Db, saleId: string): Promise<string> {
+  const [row] = await db
+    .select({ name: customers.name })
+    .from(sales)
+    .innerJoin(customers, eq(customers.id, sales.customerId))
+    .where(eq(sales.id, saleId));
+  return row?.name ?? "una venta";
 }
 
 /**
  * Emite la Factura C de las ventas que se pueden (las de la lista de «Por facturar» de alumnos de Argentina o sin
- * país), las más viejas primero y de a una, hasta `limit` por clic. Si ARCA no autoriza una, frena ahí: no tiene
- * sentido golpearle la puerta con cada venta. Dice cuántas quedan para el próximo clic.
+ * país), de a una y hasta `limit` por clic, primero las que están en término de la más vieja a la más nueva y al
+ * final las demás (así ninguna sale con fecha de hoy por una más vieja emitida antes). Antes reintenta los
+ * pendientes. Frena en la primera que no queda autorizada (no tiene sentido golpearle la puerta a ARCA con cada
+ * venta) y dice cuál fue y por qué. Dice cuántas quedan para el próximo clic.
  */
 export async function issueAllManualInvoices(
   db: Db,
@@ -148,9 +181,11 @@ export async function issueAllManualInvoices(
   now: Date = new Date(),
   limit: number = MANUAL_ISSUE_BATCH,
 ): Promise<PanelOutcome> {
-  const { ids, total } = await listIssuableSaleIds(db, now, { environment: emitter.config.environment }, limit);
+  const { ids, total } = await listIssuableSaleIds(db, now, emitter.config.environment, limit);
   if (total === 0) return ok("No hay ventas para facturar con Factura C.");
+  await retryPendingVouchers(db, emitter.issuer, emitter.config, now);
   let issued = 0;
+  let stopped: string | null = null;
   let pending = 0;
   for (const id of ids) {
     const row = await invoiceSale(db, emitter.issuer, emitter.config, id, now);
@@ -158,14 +193,20 @@ export async function issueAllManualInvoices(
       issued += 1;
       continue;
     }
-    pending += 1;
+    const student = await studentOf(db, id);
+    if (row === null) {
+      stopped = `No pudimos emitir la factura de ${student}.`;
+    } else {
+      pending = 1;
+      stopped = `La factura de ${student} quedó pendiente: ${reasonOf(row, emitter.config)}. Está en «Para revisar» para reintentarla.`;
+    }
     break;
   }
   const remaining = total - issued - pending;
   const parts = [`Se emitieron ${plural(issued, "factura C", "facturas C")}.`];
-  if (pending > 0) parts.push("ARCA no autorizó la siguiente: quedó pendiente en «Para revisar» y se frenó acá.");
+  if (stopped !== null) parts.push(`${stopped} Se frenó acá.`);
   if (remaining > 0) parts.push(`Quedan ${remaining} por emitir: tocá de nuevo para seguir.`);
-  return { tone: pending > 0 ? "warn" : "ok", message: parts.join(" ") };
+  return { tone: stopped !== null ? "warn" : "ok", message: parts.join(" ") };
 }
 
 /** Por qué una venta no tiene una nota de crédito por emitir a mano. */
@@ -186,7 +227,8 @@ async function whyNoCreditDue(db: Db, config: InvoicingConfig, saleId: string): 
   }
   const credited = notes.reduce((sum, note) => sum + note.amountArsMinor, 0);
   if (credited >= invoice.amountArsMinor) return "La factura ya está anulada por completo.";
-  return "Esta venta no tiene un reembolso parcial ni un contracargo para anular con una nota de crédito. Un reembolso total sale solo.";
+  if (notes.length > 0) return STALE_FORM;
+  return "Esta venta no tiene un reembolso parcial ni un contracargo para anular con una nota de crédito (o ya dijiste que no hace falta). Un reembolso total sale solo.";
 }
 
 /** El monto escrito como centavos, o el error del campo. Vacío: el total si es un contracargo; si no, se pide. */
@@ -213,40 +255,86 @@ function creditAmount(
 /**
  * Emite una Nota de Crédito C de una venta con un reembolso parcial o un contracargo: por el monto escrito (en
  * pesos) o, en un contracargo sin monto, por todo lo que falta anular. El monto no puede pasar de lo que queda.
+ * `expectedCredited` es lo que anulaban las notas de esa factura cuando el formulario se dibujó: sin él, o si ya no
+ * es lo que anulan (otra pestaña, otro administrador, un clic repetido), no se emite nada.
  */
 export async function issueCreditNote(
   db: Db,
   emitter: Emitter,
   saleId: string,
   amountText: string,
+  expectedCredited: number | undefined,
+  now: Date = new Date(),
+): Promise<PanelOutcome> {
+  if (!isUuid(saleId)) return refused(NOT_FOUND);
+  if (expectedCredited === undefined || !Number.isSafeInteger(expectedCredited) || expectedCredited < 0) {
+    return refused(STALE_FORM);
+  }
+  const id = saleId.toLowerCase();
+  const [due] = await listCreditsDue(db, emitter.config, id);
+  if (!due) return refused(await whyNoCreditDue(db, emitter.config, id));
+  if (due.creditedArsMinor !== expectedCredited) return refused(STALE_FORM);
+  const amount = creditAmount(amountText, due);
+  if ("error" in amount) return refused("Revisá el monto.", { amount: amount.error });
+  const row = await creditSale(
+    db,
+    emitter.issuer,
+    emitter.config,
+    id,
+    { amountArsMinor: amount.amountArsMinor, expectedCreditedArsMinor: expectedCredited },
+    now,
+  );
+  if (row === null) return refused(STALE_FORM);
+  if (row.status === "authorized") {
+    return ok(`Nota de crédito C ${numberOf(row)} emitida por ${formatMoney(row.amountArsMinor, "ARS")}.`);
+  }
+  return describeVoucher(row, "No pudimos emitir la nota de crédito.", emitter.config);
+}
+
+/**
+ * Dice que una venta con un reembolso parcial o un contracargo no necesita nota de crédito (por ejemplo, ganó la
+ * disputa): sale de «Notas de crédito por emitir» y no vuelve por ese hecho.
+ */
+export async function dismissCreditNote(
+  db: Db,
+  emitter: Pick<Emitter, "config">,
+  saleId: string,
   now: Date = new Date(),
 ): Promise<PanelOutcome> {
   if (!isUuid(saleId)) return refused(NOT_FOUND);
   const id = saleId.toLowerCase();
   const [due] = await listCreditsDue(db, emitter.config, id);
-  if (!due) return refused(await whyNoCreditDue(db, emitter.config, id));
-  const amount = creditAmount(amountText, due);
-  if ("error" in amount) return refused("Revisá el monto.", { amount: amount.error });
-  const row = await creditSale(db, emitter.issuer, emitter.config, id, { amountArsMinor: amount.amountArsMinor }, now);
-  if (row === null) {
-    return refused("No pudimos emitir la nota de crédito: puede que ya haya otra pendiente. Recargá la página.");
-  }
-  if (row.status === "authorized") {
-    return ok(`Nota de crédito C ${numberOf(row)} emitida por ${formatMoney(row.amountArsMinor, "ARS")}.`);
-  }
-  return describeVoucher(row, "No pudimos emitir la nota de crédito.");
+  if (!due) return refused("Esta venta no tiene una nota de crédito por emitir: recargá la página.");
+  await db.update(sales).set({ creditNoteDismissedAt: now }).where(eq(sales.id, id));
+  return ok(`Listo: ${due.studentName} sale de «Notas de crédito por emitir» y no vuelve por este hecho.`);
 }
 
-/** Vuelve a intentar un comprobante pendiente. */
+/** El comprobante `voucherId`, si existe. */
+async function storedVoucher(db: Db, voucherId: string) {
+  if (!isUuid(voucherId)) return undefined;
+  const [row] = await db.select().from(electronicVouchers).where(eq(electronicVouchers.id, voucherId.toLowerCase()));
+  return row;
+}
+
+/** Vuelve a intentar un comprobante pendiente (después de los más viejos, que salen primero). */
 export async function retryOneVoucher(
   db: Db,
   emitter: Emitter,
   voucherId: string,
   now: Date = new Date(),
 ): Promise<PanelOutcome> {
+  if ((await storedVoucher(db, voucherId))?.status !== "pending") {
+    return refused("Ese comprobante ya no está pendiente. Recargá la página.");
+  }
+  await retryPendingVouchers(db, emitter.issuer, emitter.config, now);
   const row = await retryVoucher(db, emitter.issuer, emitter.config, voucherId, now);
-  if (row === null) return refused("Ese comprobante ya no está pendiente. Recargá la página.");
-  return describeVoucher(row, "No pudimos reintentar el comprobante.");
+  if (row !== null) return describeVoucher(row, "No pudimos reintentar el comprobante.", emitter.config);
+  // Salió con el reintento de los más viejos, o ya no existe.
+  const stored = await storedVoucher(db, voucherId);
+  if (stored?.status === "authorized") {
+    return ok(`${VOUCHER_KIND_LABELS[stored.kind]} ${formatVoucherNumber(stored.pointOfSale, stored.number ?? 0)} emitida en ARCA.`);
+  }
+  return refused("No pudimos reintentar el comprobante. Probá de nuevo en unos minutos.");
 }
 
 /** Vuelve a intentar todos los pendientes: dice cuántos se emitieron y cuántos siguen pendientes. */

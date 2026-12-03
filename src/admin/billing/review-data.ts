@@ -2,11 +2,12 @@
 // emitir, los emitidos y el estado de la factura de una venta. Son lecturas de la base, sin formato: las
 // arma `invoicing-view.ts` para la pantalla y las usan las acciones para revisar lo que piden.
 //
-// Todo va con el ambiente (y el punto de venta) de la configuración de ahora: los comprobantes de otro ambiente
-// (homologación, local) no se mezclan con los de producción, salvo en la lista de emitidos, que los muestra
-// todos marcando los de prueba.
+// Todo va con el ambiente de la configuración de ahora (nunca con su punto de venta: un comprobante anotado con
+// otro punto de venta, por una variable mal escrita al principio, tiene que verse igual, con su punto de venta a
+// la vista). Los de otro ambiente no se mezclan, salvo en la lista de emitidos, que los muestra todos marcando
+// los de prueba. Los comprobantes de homologación son una prueba y no cuentan como la factura de una venta.
 
-import { and, asc, desc, eq, inArray, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, ne, or, sql } from "drizzle-orm";
 import type { SaleItem } from "@/admin/catalog";
 import type { Db } from "@/db/client";
 import { customers, electronicVouchers, orders, sales } from "@/db/schema";
@@ -15,7 +16,10 @@ import type { ArcaEnvironment, VoucherKind } from "@/invoicing/policy";
 import { hasPartialRefundNote } from "@/payments/apply";
 
 /** Cuántos comprobantes trae cada lista como mucho: la pantalla tiene que poder leerse. */
-export const REVIEW_LIST_LIMIT = 200;
+const REVIEW_LIST_LIMIT = 200;
+
+/** Cómo se llama cada tipo de comprobante en la pantalla y en los avisos. */
+export const VOUCHER_KIND_LABELS: Record<VoucherKind, string> = { invoice: "Factura C", credit_note: "Nota de crédito C" };
 /** Los emitidos que muestra la lista. */
 export const ISSUED_LIST_LIMIT = 100;
 /** El estado del pedido de una venta con un contracargo. */
@@ -32,8 +36,11 @@ export interface PendingVoucherRow {
   amountArsMinor: number;
   createdAt: Date;
   lastError: string | null;
-  attempts: number;
   late: boolean;
+  /** El punto de venta con que quedó anotado: puede no ser el de la configuración de ahora. */
+  pointOfSale: number;
+  /** Ya se le pidió un número a ARCA: no se puede mover a otro punto de venta. */
+  attempted: boolean;
 }
 
 /** De qué es la nota de crédito que falta: un reembolso parcial (el monto lo pone Tallami) o un contracargo. */
@@ -48,7 +55,7 @@ export interface CreditDueRow {
   invoiceNumber: number;
   pointOfSale: number;
   invoiceAmountArsMinor: number;
-  /** Lo que ya anulan las notas de crédito de esa factura (autorizadas). */
+  /** Lo que ya anulan las notas de crédito de esa factura (las autorizadas y las pendientes). */
   creditedArsMinor: number;
   remainingArsMinor: number;
 }
@@ -69,7 +76,7 @@ export interface IssuedVoucherRow {
   late: boolean;
 }
 
-/** Los comprobantes pendientes de esta configuración, los más viejos primero (así los reintenta `retryPendingVouchers`). */
+/** Los comprobantes pendientes de este ambiente, los más viejos primero (así los reintenta `retryPendingVouchers`). */
 export async function listPendingVouchers(db: Db, config: InvoicingConfig): Promise<PendingVoucherRow[]> {
   const rows = await db
     .select({
@@ -81,8 +88,10 @@ export async function listPendingVouchers(db: Db, config: InvoicingConfig): Prom
       amountArsMinor: electronicVouchers.amountArsMinor,
       createdAt: electronicVouchers.createdAt,
       lastError: electronicVouchers.lastError,
-      attempts: electronicVouchers.attempts,
       late: electronicVouchers.late,
+      pointOfSale: electronicVouchers.pointOfSale,
+      attemptStartedAt: electronicVouchers.attemptStartedAt,
+      number: electronicVouchers.number,
     })
     .from(electronicVouchers)
     .innerJoin(sales, eq(sales.id, electronicVouchers.saleId))
@@ -91,54 +100,49 @@ export async function listPendingVouchers(db: Db, config: InvoicingConfig): Prom
       and(
         eq(electronicVouchers.status, "pending"),
         eq(electronicVouchers.environment, config.environment),
-        eq(electronicVouchers.pointOfSale, config.pointOfSale),
       ),
     )
     .orderBy(asc(electronicVouchers.issuedOn), asc(electronicVouchers.createdAt), asc(electronicVouchers.id))
     .limit(REVIEW_LIST_LIMIT);
-  return rows.map((row) => ({ ...row, item: row.item as SaleItem }));
+  return rows.map(({ attemptStartedAt, number, ...row }) => ({
+    ...row,
+    item: row.item as SaleItem,
+    attempted: attemptStartedAt !== null || number !== null,
+  }));
 }
 
-/** La suma de lo que anulan las notas de crédito autorizadas de cada factura. */
-async function creditedByInvoice(db: Db, invoiceIds: readonly string[]): Promise<Map<string, number>> {
+/** Lo que anulan las notas de crédito de cada factura (todas, también las pendientes) y cuántas son, y si hay una pendiente. */
+async function notesByInvoice(
+  db: Db,
+  invoiceIds: readonly string[],
+): Promise<Map<string, { total: number; count: number; hasPending: boolean }>> {
   if (invoiceIds.length === 0) return new Map();
   const rows = await db
     .select({
       invoiceId: electronicVouchers.associatedVoucherId,
       total: sql<number>`coalesce(sum(${electronicVouchers.amountArsMinor}), 0)`.mapWith(Number),
+      count: sql<number>`count(*)`.mapWith(Number),
+      pending: sql<number>`count(*) filter (where ${electronicVouchers.status} = 'pending')`.mapWith(Number),
     })
     .from(electronicVouchers)
-    .where(
-      and(
-        eq(electronicVouchers.kind, "credit_note"),
-        eq(electronicVouchers.status, "authorized"),
-        inArray(electronicVouchers.associatedVoucherId, [...invoiceIds]),
-      ),
-    )
+    .where(and(eq(electronicVouchers.kind, "credit_note"), inArray(electronicVouchers.associatedVoucherId, [...invoiceIds])))
     .groupBy(electronicVouchers.associatedVoucherId);
-  return new Map(rows.flatMap((row) => (row.invoiceId === null ? [] : [[row.invoiceId, row.total] as const])));
-}
-
-/** Las facturas de este ambiente con una nota de crédito pendiente: esas no ofrecen otra. */
-async function invoicesWithPendingNote(db: Db, environment: ArcaEnvironment): Promise<Set<string>> {
-  const rows = await db
-    .select({ invoiceId: electronicVouchers.associatedVoucherId })
-    .from(electronicVouchers)
-    .where(
-      and(
-        eq(electronicVouchers.kind, "credit_note"),
-        eq(electronicVouchers.status, "pending"),
-        eq(electronicVouchers.environment, environment),
-      ),
-    );
-  return new Set(rows.flatMap((row) => (row.invoiceId === null ? [] : [row.invoiceId])));
+  return new Map(
+    rows.flatMap((row) =>
+      row.invoiceId === null ? [] : [[row.invoiceId, { total: row.total, count: row.count, hasPending: row.pending > 0 }] as const],
+    ),
+  );
 }
 
 /**
  * Las notas de crédito que Tallami tiene que emitir a mano: las ventas con su factura autorizada en este ambiente
- * cuyo pedido de Mercado Pago tuvo un contracargo (`charged_back`) o un reembolso parcial (lo dice la nota de la
- * venta), con algo por anular todavía y sin una nota de crédito pendiente. Un reembolso total sale solo: no
- * figura acá. Con `saleId`, solo esa venta.
+ * (la de homologación es una prueba y no cuenta) cuyo pedido de Mercado Pago tuvo un contracargo (`charged_back`) o
+ * un reembolso parcial (lo dice la nota de la venta). Una fila sale de la lista cuando:
+ * - la factura ya está anulada por completo;
+ * - hay una nota de crédito pendiente de esa factura (se ve en "Comprobantes pendientes");
+ * - en un reembolso parcial, ya hay una nota de crédito: la que Tallami emitió por ese reembolso;
+ * - Tallami dijo que no hace falta (`creditNoteDismissedAt`: por ejemplo, ganó la disputa del contracargo).
+ * Un reembolso total sale solo y no figura acá. Con `saleId`, solo esa venta.
  */
 export async function listCreditsDue(db: Db, config: InvoicingConfig, saleId?: string): Promise<CreditDueRow[]> {
   const rows = await db
@@ -164,18 +168,15 @@ export async function listCreditsDue(db: Db, config: InvoicingConfig, saleId?: s
         eq(electronicVouchers.kind, "invoice"),
         eq(electronicVouchers.status, "authorized"),
         eq(electronicVouchers.environment, config.environment),
+        ne(electronicVouchers.environment, "homologacion"),
+        isNull(sales.creditNoteDismissedAt),
         saleId === undefined ? undefined : eq(sales.id, saleId),
         or(eq(orders.status, CHARGED_BACK), sql`${sales.notes} like ${PARTIAL_REFUND_WORDS}`),
       ),
     )
-    .orderBy(asc(electronicVouchers.issuedOn), asc(electronicVouchers.id))
-    .limit(REVIEW_LIST_LIMIT);
+    .orderBy(asc(electronicVouchers.issuedOn), asc(electronicVouchers.id));
 
-  const invoices = [...new Set(rows.map((row) => row.invoiceId))];
-  const [credited, withPending] = await Promise.all([
-    creditedByInvoice(db, invoices),
-    invoicesWithPendingNote(db, config.environment),
-  ]);
+  const notes = await notesByInvoice(db, [...new Set(rows.map((row) => row.invoiceId))]);
   const seen = new Set<string>();
   const due: CreditDueRow[] = [];
   for (const row of rows) {
@@ -185,10 +186,11 @@ export async function listCreditsDue(db: Db, config: InvoicingConfig, saleId?: s
         : hasPartialRefundNote(row.notes, { provider: row.orderProvider, providerPaymentId: row.orderPaymentId })
           ? "partial"
           : null;
-    const creditedArsMinor = credited.get(row.invoiceId) ?? 0;
-    const remainingArsMinor = row.invoiceAmountArsMinor - creditedArsMinor;
+    const credited = notes.get(row.invoiceId) ?? { total: 0, count: 0, hasPending: false };
+    const remainingArsMinor = row.invoiceAmountArsMinor - credited.total;
+    const alreadyCredited = cause === "partial" && credited.count > 0;
     if (cause === null || row.invoiceNumber === null || remainingArsMinor <= 0) continue;
-    if (withPending.has(row.invoiceId) || seen.has(row.invoiceId)) continue;
+    if (credited.hasPending || alreadyCredited || seen.has(row.invoiceId)) continue;
     seen.add(row.invoiceId);
     due.push({
       saleId: row.saleId,
@@ -199,11 +201,12 @@ export async function listCreditsDue(db: Db, config: InvoicingConfig, saleId?: s
       invoiceNumber: row.invoiceNumber,
       pointOfSale: row.pointOfSale,
       invoiceAmountArsMinor: row.invoiceAmountArsMinor,
-      creditedArsMinor,
+      creditedArsMinor: credited.total,
       remainingArsMinor,
     });
   }
-  return due;
+  // El tope va después de sacar lo resuelto: lo que ya no hace falta no ocupa el lugar de lo que sí.
+  return due.slice(0, REVIEW_LIST_LIMIT);
 }
 
 /** Los últimos `limit` comprobantes autorizados (de cualquier ambiente), los más nuevos primero. */
@@ -228,29 +231,38 @@ export async function listIssuedVouchers(db: Db, limit: number = ISSUED_LIST_LIM
     .innerJoin(sales, eq(sales.id, electronicVouchers.saleId))
     .innerJoin(customers, eq(customers.id, sales.customerId))
     .where(eq(electronicVouchers.status, "authorized"))
-    .orderBy(desc(electronicVouchers.issuedOn), desc(electronicVouchers.updatedAt), desc(electronicVouchers.id))
+    .orderBy(
+      desc(electronicVouchers.issuedOn),
+      desc(electronicVouchers.number),
+      desc(electronicVouchers.createdAt),
+      desc(electronicVouchers.id),
+    )
     .limit(limit);
   // Un autorizado siempre tiene número y CAE (restricción de la base).
   return rows.map((row) => ({ ...row, item: row.item as SaleItem, number: row.number ?? 0, cae: row.cae ?? "" }));
 }
 
-/** La factura electrónica de la venta en este ambiente: autorizada, pendiente o `null` si no tiene. */
+/**
+ * La factura electrónica de la venta en alguno de esos ambientes: autorizada (si hay una autorizada), pendiente o
+ * `null` si no tiene. Para lo que manda sobre la venta se pasan los ambientes de verdad (no homologación).
+ */
 export async function electronicInvoiceState(
   db: Db,
   saleId: string,
-  environment: ArcaEnvironment,
+  environments: readonly ArcaEnvironment[],
 ): Promise<"authorized" | "pending" | null> {
-  const [row] = await db
+  const rows = await db
     .select({ status: electronicVouchers.status })
     .from(electronicVouchers)
     .where(
       and(
         eq(electronicVouchers.saleId, saleId),
-        eq(electronicVouchers.environment, environment),
+        inArray(electronicVouchers.environment, [...environments]),
         eq(electronicVouchers.kind, "invoice"),
       ),
     );
-  return row?.status ?? null;
+  if (rows.some((row) => row.status === "authorized")) return "authorized";
+  return rows.length > 0 ? "pending" : null;
 }
 
 /** "00005-00000046": el punto de venta y el número con ceros, como figuran en ARCA. */

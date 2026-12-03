@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { requireAdmin } from "@/admin/auth/require-admin";
 import {
+  dismissCreditNoteAction,
   issueAllManualInvoicesAction,
   issueCreditNoteAction,
   issueManualInvoiceAction,
@@ -43,6 +44,7 @@ const ACTIONS: Array<[string, () => Promise<unknown>]> = [
   ["issueManualInvoiceAction", () => issueManualInvoiceAction(SALE_ID)],
   ["issueAllManualInvoicesAction", () => issueAllManualInvoicesAction()],
   ["issueCreditNoteAction", () => issueCreditNoteAction(SALE_ID, new FormData())],
+  ["dismissCreditNoteAction", () => dismissCreditNoteAction(SALE_ID)],
   ["shareVoucherAction", () => shareVoucherAction(SALE_ID, true)],
 ];
 

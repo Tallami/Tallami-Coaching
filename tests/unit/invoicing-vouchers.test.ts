@@ -591,16 +591,38 @@ describe("retryPendingVouchers", () => {
     expect((await vouchersOf(db, second))[0].number).toBe(47);
   });
 
-  test("leaves alone the pending vouchers of another environment or point of sale", async () => {
+  test("leaves alone the pending vouchers of another environment", async () => {
     const saleId = await insertCollectedSale(db);
     issuer.unavailable = true;
     await invoiceSale(db, issuer, CONFIG, saleId, NOW);
     issuer.unavailable = false;
 
     await expect(retryPendingVouchers(db, issuer, HOMOLOGATION, at(LATER))).resolves.toBe(0);
-    await expect(retryPendingVouchers(db, issuer, { ...CONFIG, pointOfSale: 6 }, LATER)).resolves.toBe(0);
 
     expect((await vouchersOf(db, saleId))[0].status).toBe("pending");
+    expect(issuer.authorizeCalls).toEqual([]);
+  });
+
+  test("a pending invoice never asked to ARCA, noted with another point of sale, moves to the configured one and is issued", async () => {
+    const saleId = await insertCollectedSale(db);
+    issuer.unavailable = true;
+    await invoiceSale(db, issuer, CONFIG, saleId, NOW);
+    issuer.unavailable = false;
+
+    await expect(retryPendingVouchers(db, issuer, { ...CONFIG, pointOfSale: 6 }, LATER)).resolves.toBe(1);
+
+    expect(await vouchersOf(db, saleId)).toMatchObject([{ status: "authorized", pointOfSale: 6 }]);
+  });
+
+  test("one already asked to ARCA keeps its point of sale: nothing is requested under another", async () => {
+    const saleId = await insertCollectedSale(db);
+    issuer.nextAuthorizeError = new IssuerUnavailableError("ARCA no respondió.");
+    await invoiceSale(db, issuer, CONFIG, saleId, NOW);
+    issuer.authorizeCalls.length = 0;
+
+    await expect(retryPendingVouchers(db, issuer, { ...CONFIG, pointOfSale: 6 }, LATER)).resolves.toBe(0);
+
+    expect(await vouchersOf(db, saleId)).toMatchObject([{ status: "pending", pointOfSale: CONFIG.pointOfSale }]);
     expect(issuer.authorizeCalls).toEqual([]);
   });
 

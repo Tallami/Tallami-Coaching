@@ -379,8 +379,14 @@ function feedback(panel: Page, text: string | RegExp) {
 }
 
 /** Espera a que la fila aparezca (el aviso de Mercado Pago y la tarea de la factura corren después de responder). */
-async function waitForRow(panel: Page, row: () => ReturnType<Page["locator"]>): Promise<void> {
+async function waitForRow(
+  panel: Page,
+  row: () => ReturnType<Page["locator"]>,
+  request?: APIRequestContext,
+): Promise<void> {
   await expect(async () => {
+    // Con otro pago a la vez el turno de emisión puede estar tomado: lo que quedó anotado lo emite la tarea diaria.
+    if (request) await runDailyTask(request);
     await openBilling(panel);
     await expect(row()).toHaveCount(1, { timeout: 2_000 });
   }).toPass({ timeout: 45_000 });
@@ -455,6 +461,8 @@ test("a voucher ARCA does not authorize is in Para revisar with its reason; Rein
       await expect(pending()).toContainText("Factura C");
       await expect(pending()).toContainText("Motivo:");
       await expect(panel.page.getByTestId("invoicing-status")).toContainText(/comprobantes? pendientes?/);
+      // El grupo de pendientes también pasa la revisión de accesibilidad.
+      await expectAccessible(panel.page, "pendientes");
 
       // Con ARCA rechazando, reintentar la deja pendiente y lo dice.
       await pending().getByRole("button", { name: /^Reintentar/ }).click();
@@ -468,8 +476,15 @@ test("a voucher ARCA does not authorize is in Para revisar with its reason; Rein
     await openBilling(panel.page);
     if ((await pending().count()) > 0) {
       await pending().getByRole("button", { name: /^Reintentar/ }).click();
-      await expect(feedback(panel.page, /emitida en ARCA|ya no está pendiente/)).toBeVisible();
+      await expect(feedback(panel.page, /emitida en ARCA|ya no está pendiente|pendiente en ARCA/)).toBeVisible();
     }
+    // Si el turno estaba tomado por otro pago, la tarea diaria (como el cron) emite lo que quedó anotado.
+    await expect
+      .poll(async () => {
+        await runDailyTask(page.request);
+        return (await vouchersOfAmount(page.request, amount)).length;
+      }, { timeout: 45_000 })
+      .toBe(1);
     await expect.poll(async () => (await vouchersOfAmount(page.request, amount)).length, { timeout: 30_000 }).toBe(1);
     const number = await invoiceNumberOf(panel.page, page.request, saleId);
     expect(await vouchersOfAmount(page.request, amount)).toMatchObject([{ kind: "invoice", number }]);
@@ -557,13 +572,13 @@ test("a partial refund shows its credit note to issue: the amount is asked, wron
     // Mercado Pago avisa el reembolso parcial: el pago sigue aprobado y la venta solo lo anota.
     expect(await changePayment(page.request, paymentId, "approved", "partially_refunded")).toBe(200);
 
-    await waitForRow(panel.page, credit);
+    await waitForRow(panel.page, credit, page.request);
     await expect(credit()).toContainText("Reembolso parcial");
     await expect(credit()).toContainText(`Factura C ${formatted(number)}`);
     const amountField = credit().getByLabel("Monto a anular, en pesos");
     const issue = credit().getByRole("button", { name: /^Emitir nota de crédito/ });
     const remaining = formatMoney(VOD_ARS_MINOR, "ARS");
-    await expect(credit()).toContainText(`Ya anulado: ${formatMoney(0, "ARS")}. Queda por anular: ${remaining}.`);
+    await expect(credit()).toContainText(`Se puede anular hasta ${remaining}.`);
     // No se emitió nada por ahora: un reembolso parcial no emite solo.
     expect(await creditNotesOf(page.request, number)).toEqual([]);
 
@@ -592,8 +607,9 @@ test("a partial refund shows its credit note to issue: the amount is asked, wron
     const [note, ...others] = await creditNotesOf(page.request, number);
     expect(others).toEqual([]);
     expect(note).toMatchObject({ amountArsMinor: 100_050, associated: { kind: "invoice", number } });
-    // La venta sigue por anular el resto: la fila queda, ahora con lo ya anulado.
-    await expect(credit()).toContainText(`Ya anulado: ${formatMoney(100_050, "ARS")}`);
+    // La fila sale de la lista: ya hay una nota de crédito por este reembolso, y un envío repetido no emite otra.
+    await expect(credit()).toHaveCount(0);
+    expect(await creditNotesOf(page.request, number)).toHaveLength(1);
 
     // La ficha de la venta sigue sin deshacer una factura electrónica y dice que es de ARCA.
     await panel.page.goto(`/admin/ventas/${saleId}`);
@@ -616,16 +632,21 @@ test("a chargeback shows its credit note to issue for the total, with a confirma
     const number = await invoiceNumberOf(panel.page, page.request, saleId);
     expect(await changePayment(page.request, paymentId, "charged_back")).toBe(200);
 
-    await waitForRow(panel.page, credit);
+    await waitForRow(panel.page, credit, page.request);
     await expect(credit()).toContainText("Contracargo");
     // Un contracargo no emite la nota solo: Mercado Pago todavía puede devolverle la plata a Tallami.
     expect(await creditNotesOf(page.request, number)).toEqual([]);
     await runDailyTask(page.request);
     expect(await creditNotesOf(page.request, number)).toEqual([]);
 
+    await expectAccessible(panel.page, "contracargo");
     await credit().getByRole("button", { name: /^Emitir por el total/ }).click();
-    const dialog = panel.page.getByRole("dialog", { name: /¿Emitir la nota de crédito por/ });
+    const dialog = panel.page.getByRole("dialog", {
+      name: `¿Emitir la nota de crédito por ${formatMoney(VOD_ARS_MINOR, "ARS")} de ${studentName(student)}?`,
+    });
     await expect(dialog).toBeVisible();
+    // Con la fila y con el diálogo abierto, la página sigue pasando la revisión de accesibilidad.
+    await expectAccessible(panel.page, "contracargo con el diálogo abierto");
     await dialog.getByRole("button", { name: "Sí, emitir la nota de crédito" }).click();
 
     await expect(feedback(panel.page, /Nota de crédito C \d{5}-\d{8} emitida/)).toBeVisible();
@@ -651,7 +672,7 @@ test("a voucher is shared from the list: the student sees Factura and downloads 
   try {
     const number = await invoiceNumberOf(panel.page, page.request, saleId);
     const row = () => panel.page.getByTestId("issued-voucher").filter({ hasText: formatted(number) });
-    await waitForRow(panel.page, row);
+    await waitForRow(panel.page, row, page.request);
 
     // Por defecto el alumno no ve nada, y Tallami baja el PDF desde el panel.
     await page.goto("/es/portal");
@@ -664,7 +685,7 @@ test("a voucher is shared from the list: the student sees Factura and downloads 
 
     // "Compartir" explica qué pasa antes de hacerlo.
     await row().getByRole("button", { name: /^Compartir en su portal/ }).click();
-    const dialog = panel.page.getByRole("dialog", { name: "¿Compartir este comprobante con el alumno?" });
+    const dialog = panel.page.getByRole("dialog", { name: /^¿Compartir Factura C \d{5}-\d{8} de .* con el alumno\?$/ });
     await expect(dialog).toContainText("El alumno podrá ver y bajar este comprobante, que lleva tus datos.");
     await dialog.getByRole("button", { name: "Compartir", exact: true }).click();
     await expect(feedback(panel.page, "lo ve y lo puede bajar")).toBeVisible();
@@ -697,6 +718,33 @@ test("a voucher is shared from the list: the student sees Factura and downloads 
     expect((await page.request.get(href)).status()).toBe(404);
   } finally {
     await other.context.close();
+    await panel.context.close();
+  }
+});
+
+test("a chargeback Tallami does not need a credit note for leaves the list with a confirmation, issues nothing and does not come back", async ({
+  page,
+  browser,
+}) => {
+  const { student, saleId, paymentId } = await buyVodReview(page);
+  const panel = await openPanel(browser);
+  const credit = () => panel.page.getByTestId("credit-due").filter({ hasText: studentName(student) });
+  try {
+    const number = await invoiceNumberOf(panel.page, page.request, saleId);
+    expect(await changePayment(page.request, paymentId, "charged_back")).toBe(200);
+    await waitForRow(panel.page, credit, page.request);
+
+    await credit().getByRole("button", { name: /^No requiere nota de crédito/ }).click();
+    const dialog = panel.page.getByRole("dialog", { name: `¿${studentName(student)} no necesita nota de crédito?` });
+    await expect(dialog).toBeVisible();
+    await dialog.getByRole("button", { name: "Sí, no hace falta" }).click();
+
+    await expect(feedback(panel.page, "no vuelve por este hecho")).toBeVisible();
+    await expect(credit()).toHaveCount(0);
+    await openBilling(panel.page);
+    await expect(credit()).toHaveCount(0);
+    expect(await creditNotesOf(page.request, number)).toEqual([]);
+  } finally {
     await panel.context.close();
   }
 });

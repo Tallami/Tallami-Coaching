@@ -2,7 +2,6 @@
 
 import { redirect } from "next/navigation";
 import { requireAdmin } from "@/admin/auth/require-admin";
-import { currentEnvironment } from "@/admin/billing/environment";
 import type { InvoicingFormState } from "@/admin/billing/form-state";
 import { invoicingResultPath } from "@/admin/billing/saved-notice";
 import { saveInvoicing } from "@/admin/billing/save-invoicing";
@@ -18,7 +17,7 @@ export async function invoicingAction(
   formData: FormData,
 ): Promise<InvoicingFormState> {
   await requireAdmin();
-  const outcome = await saveInvoicing(await getDb(), formData, new Date(), currentEnvironment());
+  const outcome = await saveInvoicing(await getDb(), formData);
   if (!outcome.saved) return outcome.state;
   redirect(invoicingResultPath(outcome.intent, outcome.updated));
 }

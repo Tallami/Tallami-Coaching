@@ -77,8 +77,9 @@ function WhyNoUndo({ sale }: { sale: InvoicePanelProps["sale"] }) {
  * acá: se marca en Facturación. Si se anotó mal (o la venta no tenía que
  * salir de la lista) el botón la devuelve a pendiente y se vuelve a marcar; solo
  * en una venta cobrada o entregada. En una cancelada o reembolsada la factura
- * se muestra tal cual, sin botón: si ya salió en ARCA, se anula allá con una
- * nota de crédito.
+ * se muestra tal cual, sin botón: si la hizo Tallami a mano en ARCA, se anula allá
+ * con una nota de crédito. Una factura electrónica (`electronic`, la que emite el
+ * sitio) no se vuelve a pendiente nunca y su nota de crédito la emite el panel.
  */
 export function InvoicePanel({ sale, undoAction, today, electronic = null }: InvoicePanelProps) {
   const hasInvoiceState = sale.invoiceStatus === "issued" || sale.invoiceStatus === "not_required";

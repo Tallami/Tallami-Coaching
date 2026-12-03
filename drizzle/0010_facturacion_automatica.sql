@@ -54,6 +54,7 @@ CREATE TABLE "invoicing_turn" (
 ALTER TABLE "invoicing_turn" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint
 ALTER TABLE "orders" ALTER COLUMN "adult_confirmed_at" DROP NOT NULL;--> statement-breakpoint
 ALTER TABLE "sales" ADD COLUMN "unused_reminder_sent_at" timestamp with time zone;--> statement-breakpoint
+ALTER TABLE "sales" ADD COLUMN "credit_note_dismissed_at" timestamp with time zone;--> statement-breakpoint
 ALTER TABLE "electronic_vouchers" ADD CONSTRAINT "electronic_vouchers_sale_id_sales_id_fk" FOREIGN KEY ("sale_id") REFERENCES "public"."sales"("id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "electronic_vouchers" ADD CONSTRAINT "electronic_vouchers_associated_voucher_id_electronic_vouchers_id_fk" FOREIGN KEY ("associated_voucher_id") REFERENCES "public"."electronic_vouchers"("id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
 CREATE UNIQUE INDEX "electronic_vouchers_sale_invoice_unique" ON "electronic_vouchers" USING btree ("sale_id","environment") WHERE "electronic_vouchers"."kind" = 'invoice';--> statement-breakpoint

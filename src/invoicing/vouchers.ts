@@ -21,6 +21,7 @@ import { todayInArgentina } from "@/admin/dates";
 import type { Db } from "@/db/client";
 import { electronicVouchers, orders, sales } from "@/db/schema";
 import { isUuid } from "@/db/uuid";
+import { errorName } from "@/lib/error-name";
 import type { OrderStatus } from "@/payments/policy";
 import type { ArcaEnvironment, InvoicingConfig } from "./config";
 import type { VoucherIssuer, VoucherKind } from "./issuer";
@@ -71,10 +72,6 @@ const CHARGED_BACK: OrderStatus = "charged_back";
  */
 function hasChargeback(saleId: AnyColumn): SQL {
   return sql`exists (select 1 from ${orders} where ${orders.saleId} = ${saleId} and ${orders.status} = ${CHARGED_BACK})`;
-}
-
-function errorName(error: unknown): string {
-  return error instanceof Error ? error.name : typeof error;
 }
 
 export function toVoucherRow(row: Voucher): VoucherRow {
@@ -145,7 +142,9 @@ async function invoiceVoucherFor(db: Db, config: InvoicingConfig, saleId: string
  * vez se turnan). Sin `requested` es por lo que falta anular; si ya no falta nada, la última nota. Mientras
  * hay una pendiente no se arma otra: un pedido por el total la devuelve si ella cubre lo que faltaba, y
  * cualquier otro pedido no hace nada. `null` si la venta no tiene factura autorizada, si `requested` se pasa
- * de lo que falta o si hay otra pendiente.
+ * de lo que falta, si hay otra pendiente o si `expectedCredited` (lo que anulaban las notas de la factura cuando
+ * se armó el pedido: el panel lo manda desde el formulario) ya no es lo que anulan: otra nota se emitió mientras
+ * tanto y repetir el pedido haría una segunda.
  */
 async function creditNoteFor(
   db: Db,
@@ -153,6 +152,7 @@ async function creditNoteFor(
   environment: ArcaEnvironment,
   requested: number | undefined,
   now: Date,
+  expectedCredited?: number,
 ): Promise<Voucher | null> {
   return db.transaction(async (tx) => {
     const [invoice] = await tx
@@ -166,7 +166,9 @@ async function creditNoteFor(
       .from(electronicVouchers)
       .where(ofSale(saleId, environment, "credit_note"))
       .orderBy(desc(electronicVouchers.createdAt), desc(electronicVouchers.id));
-    const remaining = invoice.amountArsMinor - notes.reduce((sum, note) => sum + note.amountArsMinor, 0);
+    const credited = notes.reduce((sum, note) => sum + note.amountArsMinor, 0);
+    if (expectedCredited !== undefined && expectedCredited !== credited) return null;
+    const remaining = invoice.amountArsMinor - credited;
     const pending = notes.find((note) => note.status === "pending");
     if (pending) return requested === undefined && remaining <= 0 ? pending : null;
     if (requested === undefined && remaining <= 0) return notes[0] ?? null;
@@ -247,7 +249,6 @@ async function prepareMissingCreditNotes(db: Db, config: InvoicingConfig, now: D
         eq(electronicVouchers.kind, "invoice"),
         eq(electronicVouchers.status, "authorized"),
         eq(electronicVouchers.environment, config.environment),
-        eq(electronicVouchers.pointOfSale, config.pointOfSale),
         inArray(sales.status, RETURNED_STATUSES),
         not(hasChargeback(sales.id)),
         sql`${electronicVouchers.amountArsMinor} > (
@@ -325,14 +326,21 @@ export async function creditSale(
   issuer: VoucherIssuer,
   config: InvoicingConfig,
   saleId: string,
-  options: { amountArsMinor?: number } = {},
+  options: { amountArsMinor?: number; expectedCreditedArsMinor?: number } = {},
   now: Date = new Date(),
 ): Promise<VoucherRow | null> {
   const requested = options.amountArsMinor;
   const isValidAmount = requested === undefined || (Number.isSafeInteger(requested) && requested > 0);
   if (!isUuid(saleId) || !isValidAmount) return null;
   try {
-    const note = await creditNoteFor(db, saleId.toLowerCase(), config.environment, requested, now);
+    const note = await creditNoteFor(
+      db,
+      saleId.toLowerCase(),
+      config.environment,
+      requested,
+      now,
+      options.expectedCreditedArsMinor,
+    );
     if (!note) return null;
     if (note.status === "authorized") return toVoucherRow(note);
     return toVoucherRow((await issueWithTurn(db, issuer, config, note.id, now)).row);
@@ -363,7 +371,6 @@ export async function retryPendingVouchers(
         and(
           eq(electronicVouchers.status, "pending"),
           eq(electronicVouchers.environment, config.environment),
-          eq(electronicVouchers.pointOfSale, config.pointOfSale),
         ),
       )
       .orderBy(asc(electronicVouchers.issuedOn), asc(electronicVouchers.createdAt), asc(electronicVouchers.id))
@@ -403,7 +410,6 @@ export async function retryVoucher(
           eq(electronicVouchers.id, voucherId.toLowerCase()),
           eq(electronicVouchers.status, "pending"),
           eq(electronicVouchers.environment, config.environment),
-          eq(electronicVouchers.pointOfSale, config.pointOfSale),
         ),
       );
     if (!pending) return null;

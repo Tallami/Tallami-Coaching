@@ -2,6 +2,7 @@ import { eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import {
   MANUAL_ISSUE_BATCH,
+  dismissCreditNote,
   issueAllManualInvoices,
   issueCreditNote,
   issueManualInvoice,
@@ -9,9 +10,11 @@ import {
   retryOneVoucher,
   shareVoucher,
 } from "@/admin/billing/voucher-actions";
+import { loadInvoicingView } from "@/admin/billing/invoicing-view";
+import { IssuerRejectedError } from "@/invoicing/issuer";
 import { listCreditsDue, listIssuedVouchers, listPendingVouchers } from "@/admin/billing/review-data";
 import type { Db } from "@/db/client";
-import { customers, electronicVouchers, orders } from "@/db/schema";
+import { customers, electronicVouchers, invoicingTurn, orders, sales } from "@/db/schema";
 import { partialRefundMarkFor } from "@/payments/apply";
 import { invoiceSale } from "@/invoicing/vouchers";
 import { createTestDb } from "../helpers/db";
@@ -232,20 +235,57 @@ describe("the credit notes to issue by hand", () => {
     expect(due.every((row) => row.remainingArsMinor === INVOICE_TOTAL && row.creditedArsMinor === 0)).toBe(true);
   });
 
-  test("what a note already credited is subtracted, and a fully credited invoice is not due any more", async () => {
+  test("a partial refund leaves the list once its credit note exists, and the list says what was credited for the rest", async () => {
     const saleId = await webSale("approved", true);
-    await issueCreditNote(db, emitter(), saleId, "1000", NOW);
+    await issueCreditNote(db, emitter(), saleId, "1000", 0, NOW);
 
-    expect(await listCreditsDue(db, CONFIG)).toMatchObject([{ saleId, creditedArsMinor: 100_000, remainingArsMinor: INVOICE_TOTAL - 100_000 }]);
-
-    await issueCreditNote(db, emitter(), saleId, "66500", NOW);
     expect(await listCreditsDue(db, CONFIG)).toEqual([]);
+  });
+
+  test("a chargeback stays until the invoice is credited in full, with what is left", async () => {
+    const saleId = await webSale("charged_back");
+    await issueCreditNote(db, emitter(), saleId, "1000", 0, NOW);
+
+    expect(await listCreditsDue(db, CONFIG)).toMatchObject([
+      { saleId, creditedArsMinor: 100_000, remainingArsMinor: INVOICE_TOTAL - 100_000 },
+    ]);
+
+    await issueCreditNote(db, emitter(), saleId, "66500", 100_000, NOW);
+    expect(await listCreditsDue(db, CONFIG)).toEqual([]);
+  });
+
+  test("a row leaves when Tallami says no credit note is needed, and it does not come back", async () => {
+    const chargeback = await webSale("charged_back");
+    const partial = await webSale("approved", true);
+
+    const outcome = await dismissCreditNote(db, emitter(), chargeback, NOW);
+    await dismissCreditNote(db, emitter(), partial, NOW);
+
+    expect(outcome.tone).toBe("ok");
+    expect(await listCreditsDue(db, CONFIG)).toEqual([]);
+    // Otro aviso del mismo hecho (el pago de nuevo en un reembolso parcial, un pedido más) no la vuelve a traer.
+    expect((await saleRow(db, chargeback)).creditNoteDismissedAt).toBeInstanceOf(Date);
+    await db.update(sales).set({ notes: `${(await saleRow(db, partial)).notes}
+Otra línea.` }).where(eq(sales.id, partial));
+    expect(await listCreditsDue(db, CONFIG)).toEqual([]);
+    expect(await creditNotesOf(db, chargeback)).toEqual([]);
+    expect(issuer.authorizeCalls).toHaveLength(2);
+  });
+
+  test("dismissing is refused for a sale that has nothing to credit, and changes nothing", async () => {
+    const plain = await webSale("approved");
+
+    const outcome = await dismissCreditNote(db, emitter(), plain, NOW);
+
+    expect(outcome.tone).toBe("error");
+    expect((await saleRow(db, plain)).creditNoteDismissedAt).toBeNull();
+    expect((await dismissCreditNote(db, emitter(), "nada", NOW)).tone).toBe("error");
   });
 
   test("a pending note hides the sale from the list; other environments and sales without a voucher are not listed", async () => {
     const saleId = await webSale("charged_back");
     issuer.unavailable = true;
-    await issueCreditNote(db, emitter(), saleId, "", NOW);
+    await issueCreditNote(db, emitter(), saleId, "", 0, NOW);
 
     expect(await listCreditsDue(db, CONFIG)).toEqual([]);
     expect(await listCreditsDue(db, { ...CONFIG, environment: "homologacion" })).toEqual([]);
@@ -263,7 +303,7 @@ describe("issueCreditNote", () => {
   ])("a partial refund with an amount that is %s is a field error and issues nothing", async (_label, text, reason) => {
     const saleId = await webSale("approved", true);
 
-    const outcome = await issueCreditNote(db, emitter(), saleId, text, NOW);
+    const outcome = await issueCreditNote(db, emitter(), saleId, text, 0, NOW);
 
     expect(outcome.tone).toBe("error");
     expect(outcome.fieldErrors?.amount).toContain(reason);
@@ -274,7 +314,7 @@ describe("issueCreditNote", () => {
   test("a partial refund with an amount issues a Nota de Crédito C for exactly that, associated to the invoice", async () => {
     const saleId = await webSale("approved", true);
 
-    const outcome = await issueCreditNote(db, emitter(), saleId, "1.500,50", NOW);
+    const outcome = await issueCreditNote(db, emitter(), saleId, "1.500,50", 0, NOW);
 
     expect(outcome.tone).toBe("ok");
     const [invoice] = await vouchersOf(db, saleId);
@@ -286,7 +326,7 @@ describe("issueCreditNote", () => {
   test("a chargeback with no amount credits everything that is left", async () => {
     const saleId = await webSale("charged_back");
 
-    const outcome = await issueCreditNote(db, emitter(), saleId, "", NOW);
+    const outcome = await issueCreditNote(db, emitter(), saleId, "", 0, NOW);
 
     expect(outcome.tone).toBe("ok");
     expect(await creditNotesOf(db, saleId)).toMatchObject([{ status: "authorized", amountArsMinor: INVOICE_TOTAL }]);
@@ -294,21 +334,67 @@ describe("issueCreditNote", () => {
 
   test("a second click does not make a second note: what is left is zero", async () => {
     const saleId = await webSale("charged_back");
-    await issueCreditNote(db, emitter(), saleId, "", NOW);
+    await issueCreditNote(db, emitter(), saleId, "", 0, NOW);
 
-    const again = await issueCreditNote(db, emitter(), saleId, "", NOW);
+    const again = await issueCreditNote(db, emitter(), saleId, "", 0, NOW);
 
     expect(again.tone).toBe("error");
     expect(await creditNotesOf(db, saleId)).toHaveLength(1);
   });
 
+  test("the same partial submit twice, one after the other, makes one note", async () => {
+    const saleId = await webSale("approved", true);
+
+    const first = await issueCreditNote(db, emitter(), saleId, "20000", 0, NOW);
+    const second = await issueCreditNote(db, emitter(), saleId, "20000", 0, NOW);
+
+    expect(first.tone).toBe("ok");
+    expect(second.tone).toBe("error");
+    expect(await creditNotesOf(db, saleId)).toMatchObject([{ amountArsMinor: 2_000_000 }]);
+  });
+
+  test("the same partial submit twice at once (two tabs) makes one note", async () => {
+    const saleId = await webSale("approved", true);
+
+    const outcomes = await Promise.all([
+      issueCreditNote(db, emitter(), saleId, "20000", 0, NOW),
+      issueCreditNote(db, emitter(), saleId, "20000", 0, NOW),
+    ]);
+
+    expect(outcomes.filter((outcome) => outcome.tone === "ok")).toHaveLength(1);
+    expect(await creditNotesOf(db, saleId)).toHaveLength(1);
+    expect(issuer.authorizeCalls.filter((call) => call.kind === "credit_note")).toHaveLength(1);
+  });
+
+  test("a form drawn before another note was issued is refused with a clear message, and nothing is issued", async () => {
+    const saleId = await webSale("charged_back");
+    await issueCreditNote(db, emitter(), saleId, "1000", 0, NOW);
+
+    const stale = await issueCreditNote(db, emitter(), saleId, "", 0, NOW);
+    const fresh = await issueCreditNote(db, emitter(), saleId, "", 100_000, NOW);
+
+    expect(stale).toMatchObject({ tone: "error", message: expect.stringContaining("Ya hay otra nota de crédito para esta venta") });
+    expect(stale.message).toContain("recargá la página");
+    expect(fresh.tone).toBe("ok");
+    expect(await creditNotesOf(db, saleId)).toHaveLength(2);
+  });
+
+  test("a submit without the credited total the form was drawn with is refused", async () => {
+    const saleId = await webSale("charged_back");
+
+    const outcome = await issueCreditNote(db, emitter(), saleId, "", undefined, NOW);
+
+    expect(outcome.tone).toBe("error");
+    expect(await creditNotesOf(db, saleId)).toEqual([]);
+  });
+
   test("a sale with a pending note does not get another", async () => {
     const saleId = await webSale("charged_back");
     issuer.unavailable = true;
-    await issueCreditNote(db, emitter(), saleId, "", NOW);
+    await issueCreditNote(db, emitter(), saleId, "", 0, NOW);
     issuer.unavailable = false;
 
-    const again = await issueCreditNote(db, emitter(), saleId, "", NOW);
+    const again = await issueCreditNote(db, emitter(), saleId, "", 0, NOW);
 
     expect(again).toMatchObject({ tone: "error", message: expect.stringContaining("pendiente") });
     expect(await creditNotesOf(db, saleId)).toHaveLength(1);
@@ -317,7 +403,7 @@ describe("issueCreditNote", () => {
   test("a sale with neither a partial refund nor a chargeback is refused", async () => {
     const saleId = await webSale("approved");
 
-    const outcome = await issueCreditNote(db, emitter(), saleId, "100", NOW);
+    const outcome = await issueCreditNote(db, emitter(), saleId, "100", 0, NOW);
 
     expect(outcome).toMatchObject({ tone: "error", message: expect.stringContaining("reembolso parcial") });
     expect(await creditNotesOf(db, saleId)).toEqual([]);
@@ -326,8 +412,8 @@ describe("issueCreditNote", () => {
   test("not a sale, or a sale without an electronic invoice, is refused", async () => {
     const manual = await manualSale("AR");
 
-    expect((await issueCreditNote(db, emitter(), "nada", "100", NOW)).tone).toBe("error");
-    expect((await issueCreditNote(db, emitter(), manual, "100", NOW)).tone).toBe("error");
+    expect((await issueCreditNote(db, emitter(), "nada", "100", 0, NOW)).tone).toBe("error");
+    expect((await issueCreditNote(db, emitter(), manual, "100", 0, NOW)).tone).toBe("error");
   });
 });
 
@@ -426,5 +512,193 @@ describe("the list of issued vouchers", () => {
     expect(issued.map((row) => row.saleId)).toEqual([second, first]);
     expect(issued[0]).toMatchObject({ kind: "invoice", environment: "produccion", amountArsMinor: INVOICE_TOTAL });
     expect(capped).toHaveLength(1);
+  });
+});
+
+describe("the order in which the panel issues", () => {
+  const issuedOn = async (saleId: string) => {
+    const [voucher] = await vouchersOf(db, saleId);
+    return { issuedOn: voucher.issuedOn, late: voucher.late };
+  };
+
+  test("a batch issues the in-term sales first, oldest first, and the out-of-term one last: none is dated late by an older one", async () => {
+    // La vieja se cargó primero: por orden de cobro sola saldría antes y dejaría fuera de término a las demás.
+    const old = await manualSale("AR", { paidOn: "2026-10-20" });
+    const twelfth = await manualSale("AR", { paidOn: "2026-11-12" });
+    const tenth = await manualSale("AR", { paidOn: "2026-11-10" });
+
+    const outcome = await issueAllManualInvoices(db, emitter(), NOW);
+
+    expect(outcome.tone).toBe("ok");
+    expect(await issuedOn(tenth)).toEqual({ issuedOn: "2026-11-10", late: false });
+    expect(await issuedOn(twelfth)).toEqual({ issuedOn: "2026-11-12", late: false });
+    expect(await issuedOn(old)).toEqual({ issuedOn: "2026-11-13", late: true });
+  });
+
+  test("issuing one sale first retries the older pending vouchers, so it does not push them out of term", async () => {
+    const older = await manualSale("AR", { paidOn: "2026-11-10" });
+    issuer.unavailable = true;
+    await issueManualInvoice(db, emitter(), older, NOW);
+    issuer.unavailable = false;
+    const newer = await manualSale("AR", { paidOn: "2026-11-12" });
+
+    await issueManualInvoice(db, emitter(), newer, NOW);
+
+    expect(await issuedOn(older)).toEqual({ issuedOn: "2026-11-10", late: false });
+    expect(await issuedOn(newer)).toEqual({ issuedOn: "2026-11-12", late: false });
+  });
+
+  test("retrying one voucher first retries the older pending ones", async () => {
+    const older = await manualSale("AR", { paidOn: "2026-11-10" });
+    const newer = await manualSale("AR", { paidOn: "2026-11-12" });
+    issuer.unavailable = true;
+    await issueManualInvoice(db, emitter(), older, NOW);
+    await issueManualInvoice(db, emitter(), newer, NOW);
+    issuer.unavailable = false;
+    const [newerVoucher] = await vouchersOf(db, newer);
+
+    await retryOneVoucher(db, emitter(), newerVoucher.id, NOW);
+
+    expect(await issuedOn(older)).toEqual({ issuedOn: "2026-11-10", late: false });
+    expect(await issuedOn(newer)).toEqual({ issuedOn: "2026-11-12", late: false });
+  });
+});
+
+describe("a pending voucher of another point of sale", () => {
+  const MISTYPED = { ...CONFIG, pointOfSale: 4 };
+
+  test("is listed with its point of sale, and a retry moves it to the configured one and issues it", async () => {
+    const saleId = await manualSale("AR");
+    issuer.unavailable = true;
+    await invoiceSale(db, issuer, MISTYPED, saleId, NOW);
+    issuer.unavailable = false;
+
+    const listed = await listPendingVouchers(db, CONFIG);
+    expect(listed).toMatchObject([{ saleId, pointOfSale: 4, attempted: false }]);
+    // La lista de lo que falta facturar no la trae (está en pendientes) y tampoco se puede marcar a mano.
+    const outcome = await retryOneVoucher(db, emitter(), listed[0].id, NOW);
+
+    expect(outcome.tone).toBe("ok");
+    expect(await vouchersOf(db, saleId)).toMatchObject([{ status: "authorized", pointOfSale: 5 }]);
+    expect((await saleRow(db, saleId)).invoiceStatus).toBe("issued");
+  });
+
+  test("retrying all moves the never-attempted ones too", async () => {
+    const saleId = await manualSale("AR");
+    issuer.unavailable = true;
+    await invoiceSale(db, issuer, MISTYPED, saleId, NOW);
+    issuer.unavailable = false;
+
+    const outcome = await retryAllVouchers(db, emitter(), NOW);
+
+    expect(outcome.tone).toBe("ok");
+    expect(await vouchersOf(db, saleId)).toMatchObject([{ status: "authorized", pointOfSale: 5 }]);
+  });
+
+  test("one that was already attempted stays where it is, and the list says so", async () => {
+    const saleId = await manualSale("AR");
+    issuer.commitLater = true;
+    await invoiceSale(db, issuer, MISTYPED, saleId, NOW);
+    issuer.commitLater = false;
+
+    const listed = await listPendingVouchers(db, CONFIG);
+    await retryAllVouchers(db, emitter(), NOW);
+
+    expect(listed).toMatchObject([{ saleId, pointOfSale: 4, attempted: true }]);
+    expect(await vouchersOf(db, saleId)).toMatchObject([{ pointOfSale: 4 }]);
+    expect(await listPendingVouchers(db, CONFIG)).toMatchObject([{ saleId, pointOfSale: 4 }]);
+  });
+
+  test("the credit note of an invoice of another point of sale is still offered", async () => {
+    const saleId = await webSale("charged_back");
+    await db.update(electronicVouchers).set({ pointOfSale: 4 }).where(eq(electronicVouchers.saleId, saleId));
+
+    expect(await listCreditsDue(db, CONFIG)).toMatchObject([{ saleId, pointOfSale: 4 }]);
+  });
+});
+
+describe("the CUIT never shows", () => {
+  const CUIT = CONFIG.cuit;
+  const HYPHENATED = `${CUIT.slice(0, 2)}-${CUIT.slice(2, 10)}-${CUIT.slice(10)}`;
+
+  test("ARCA's reason is stored and shown without the CUIT, plain or hyphenated", async () => {
+    const saleId = await manualSale("AR");
+    issuer.nextAuthorizeError = new IssuerRejectedError(
+      ["10015"],
+      `No apareció CUIT en lista de relaciones: ${CUIT} (${HYPHENATED})`,
+    );
+
+    const outcome = await issueManualInvoice(db, emitter(), saleId, NOW);
+
+    const [voucher] = await vouchersOf(db, saleId);
+    for (const text of [voucher.lastError ?? "", outcome.message]) {
+      expect(text).not.toContain(CUIT);
+      expect(text).not.toContain(HYPHENATED);
+    }
+    expect(voucher.lastError).toContain("No apareció CUIT");
+  });
+
+  test("a reason stored before, with the CUIT in it, is masked when the page reads it", async () => {
+    const saleId = await manualSale("AR");
+    issuer.unavailable = true;
+    await issueManualInvoice(db, emitter(), saleId, NOW);
+    await db
+      .update(electronicVouchers)
+      .set({ lastError: `Falla con ${CUIT} y con ${HYPHENATED}.` })
+      .where(eq(electronicVouchers.saleId, saleId));
+
+    const view = await loadInvoicingView(db, { on: true, config: CONFIG }, NOW);
+
+    expect(JSON.stringify(view)).not.toContain(CUIT);
+    expect(JSON.stringify(view)).not.toContain(HYPHENATED);
+    expect(view.pending[0].reason).toContain("Falla con");
+  });
+});
+
+describe("what the batch says when it stops", () => {
+  const takeTheTurn = () =>
+    db.insert(invoicingTurn).values({ id: "emision", holder: "otro-proceso", expiresAt: new Date(NOW.getTime() + 60_000) });
+
+  test("ARCA rejecting a sale says it was rejected, the reason and which sale", async () => {
+    await manualSale("AR");
+    issuer.nextAuthorizeError = new IssuerRejectedError(["10016"], "La fecha no sirve.");
+
+    const outcome = await issueAllManualInvoices(db, emitter(), NOW);
+
+    expect(outcome.tone).toBe("warn");
+    expect(outcome.message).toContain("quedó pendiente");
+    expect(outcome.message).toContain("La fecha no sirve.");
+    expect(outcome.message).toContain("Lucía Alumna Reservada");
+  });
+
+  test("a turn taken by another process says it is waiting its turn, not that ARCA failed", async () => {
+    await manualSale("AR");
+    await takeTheTurn();
+
+    const outcome = await issueAllManualInvoices(db, emitter(), NOW);
+
+    expect(outcome.tone).toBe("warn");
+    expect(outcome.message).toContain("turno");
+    expect(outcome.message).not.toContain("La fecha");
+  });
+
+  test("nothing to issue and nothing pending are different messages", async () => {
+    const nothing = await issueAllManualInvoices(db, emitter(), NOW);
+    expect(nothing.message).toContain("No hay ventas");
+    expect(nothing.message).not.toContain("pendiente");
+  });
+});
+
+describe("the list of issued vouchers keeps its order when one is shared", () => {
+  test("sharing does not move it: the order is the date and the number", async () => {
+    const first = await manualSale("AR");
+    const second = await manualSale("AR");
+    await issueManualInvoice(db, emitter(), first, NOW);
+    await issueManualInvoice(db, emitter(), second, NOW);
+    const [firstVoucher] = await vouchersOf(db, first);
+
+    await shareVoucher(db, firstVoucher.id, true, NOW);
+
+    expect((await listIssuedVouchers(db)).map((row) => row.saleId)).toEqual([second, first]);
   });
 });

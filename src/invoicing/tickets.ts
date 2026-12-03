@@ -7,6 +7,7 @@
 // trae los parámetros de la consulta, o sea el token y la firma. Se anota solo su tipo y la librería sigue
 // como si no hubiera ticket guardado.
 
+import { errorName } from "@/lib/error-name";
 import type { LoginTicket, TokenStorage } from "arca-sdk";
 import { and, eq, gt } from "drizzle-orm";
 import type { Db } from "@/db/client";
@@ -16,10 +17,6 @@ import { ACCESS_TICKET_MS, ARCA_SERVICE } from "./policy";
 /** La fila de un ticket: por servicio, ambiente y CUIT, como los da ARCA. */
 function ticketKey(environment: string, cuit: string): string {
   return `${ARCA_SERVICE}:${environment}:${cuit}`;
-}
-
-function errorName(error: unknown): string {
-  return error instanceof Error ? error.name : typeof error;
 }
 
 /** El `storage` de arca-sdk sobre `arca_tickets`. Un ticket vencido no se devuelve. */

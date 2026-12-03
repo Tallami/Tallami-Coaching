@@ -3,8 +3,6 @@ import { ShareButton } from "@/admin/billing/review-actions";
 import { FeedbackProvider } from "@/admin/billing/review-feedback";
 import { SectionCard } from "@/admin/overview/section-card";
 import { Badge } from "@/components/ui/badge";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { cn } from "@/lib/utils";
 
 interface VouchersListProps {
   vouchers: readonly IssuedVoucherView[];
@@ -14,12 +12,11 @@ interface VouchersListProps {
   canDownload: boolean;
 }
 
-const numberCell = "text-right whitespace-nowrap tabular-nums";
-
 /**
  * Los últimos comprobantes autorizados (facturas y notas de crédito), los más nuevos primero, con su PDF y el botón
  * para compartirlos con el alumno en su portal. Por defecto ninguno se comparte: el alumno ve solo los que Tallami
- * le comparte. Los de un ambiente de prueba llevan la marca "Prueba".
+ * le comparte. Los de un ambiente de prueba llevan la marca "Prueba". Cada uno es una tarjeta (no una fila de
+ * tabla): en el celular el PDF y el botón de compartir quedan a la vista, sin desplazar nada de costado.
  */
 export function VouchersList({ vouchers, limit, canDownload }: VouchersListProps) {
   return (
@@ -36,79 +33,60 @@ export function VouchersList({ vouchers, limit, canDownload }: VouchersListProps
         </p>
       ) : (
         <FeedbackProvider>
-          <div className="border-2 border-ink bg-white">
-            <Table
-              className="min-w-[64rem]"
-              containerProps={{ role: "region", "aria-label": "Comprobantes emitidos", tabIndex: 0 }}
-            >
-              <TableHeader>
-                <TableRow className="border-b-0 hover:bg-transparent focus-within:bg-transparent">
-                  <TableHead>Fecha</TableHead>
-                  <TableHead>Comprobante</TableHead>
-                  <TableHead>Alumno</TableHead>
-                  <TableHead>Servicio</TableHead>
-                  <TableHead className="text-right">Importe</TableHead>
-                  <TableHead>CAE</TableHead>
-                  <TableHead>PDF</TableHead>
-                  <TableHead>Portal del alumno</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {vouchers.map((voucher) => {
-                  const subject = `${voucher.kindLabel} ${voucher.number} de ${voucher.student}`;
-                  return (
-                    <TableRow key={voucher.id} data-testid="issued-voucher" data-voucher-id={voucher.id}>
-                      <TableCell className="whitespace-nowrap">
-                        {voucher.date}
-                        {voucher.late ? (
-                          <Badge variant="warn" className="ml-2">
-                            Fuera de término
-                          </Badge>
-                        ) : null}
-                      </TableCell>
-                      <TableCell className="whitespace-nowrap">
-                        <span className="font-bold">{voucher.kindLabel}</span>{" "}
-                        <span className="tabular-nums">{voucher.number}</span>
-                        {voucher.isTrial ? (
-                          <Badge variant="warn" className="ml-2">
-                            Prueba
-                          </Badge>
-                        ) : null}
-                      </TableCell>
-                      <TableCell className="max-w-[14rem] [overflow-wrap:anywhere]">{voucher.student}</TableCell>
-                      <TableCell>{voucher.item}</TableCell>
-                      <TableCell className={cn(numberCell, "font-bold")}>{voucher.amount}</TableCell>
-                      <TableCell className="whitespace-nowrap tabular-nums">{voucher.cae}</TableCell>
-                      <TableCell>
-                        {canDownload ? (
-                          // Una descarga, no una página: un enlace común que el navegador baja.
-                          <a
-                            href={`/admin/facturacion/comprobantes/${voucher.id}`}
-                            aria-label={`PDF de ${subject}`}
-                            className="inline-flex min-h-11 items-center rounded-[2px] font-bold underline decoration-ink-2/50 underline-offset-4 hover:decoration-ink"
-                          >
-                            PDF
-                          </a>
-                        ) : (
-                          <span className="text-[0.875rem] text-ink-2">Sin los datos del emisor no hay PDF.</span>
-                        )}
-                      </TableCell>
-                      <TableCell>
-                        <div className="flex flex-col items-start gap-1">
-                          {voucher.shared ? (
-                            <Badge variant="ok" data-testid="shared-badge">
-                              Compartido
-                            </Badge>
-                          ) : null}
-                          <ShareButton voucherId={voucher.id} shared={voucher.shared} subject={subject} />
-                        </div>
-                      </TableCell>
-                    </TableRow>
-                  );
-                })}
-              </TableBody>
-            </Table>
-          </div>
+          <ul className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,22rem),1fr))] gap-3">
+            {vouchers.map((voucher) => {
+              const subject = `${voucher.kindLabel} ${voucher.number} de ${voucher.student}`;
+              return (
+                <li
+                  key={voucher.id}
+                  data-testid="issued-voucher"
+                  data-voucher-id={voucher.id}
+                  className="flex min-w-0 flex-col gap-3 border-2 border-ink bg-white p-4 narrow:p-3"
+                >
+                  <div className="min-w-0">
+                    <p className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                      <span className="font-bold">{voucher.kindLabel}</span>
+                      <span className="tabular-nums">{voucher.number}</span>
+                      {voucher.isTrial ? <Badge variant="warn">Prueba</Badge> : null}
+                      {voucher.late ? <Badge variant="warn">Fuera de término</Badge> : null}
+                    </p>
+                    <p className="mt-1 [overflow-wrap:anywhere]">{voucher.student}</p>
+                    <p className="text-[0.9375rem] text-ink-2">
+                      {voucher.item} · <span className="tabular-nums font-bold text-ink">{voucher.amount}</span>
+                    </p>
+                    <p className="text-[0.875rem] text-ink-2">
+                      {voucher.date} · CAE <span className="tabular-nums">{voucher.cae}</span>
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+                    {canDownload ? (
+                      // Una descarga, no una página: un enlace común que el navegador baja.
+                      <a
+                        href={`/admin/facturacion/comprobantes/${voucher.id}`}
+                        aria-label={`PDF de ${subject}`}
+                        className="inline-flex min-h-11 items-center rounded-[2px] font-bold underline decoration-ink-2/50 underline-offset-4 hover:decoration-ink"
+                      >
+                        PDF
+                      </a>
+                    ) : (
+                      <span className="text-[0.875rem] text-ink-2">Sin los datos del emisor no hay PDF.</span>
+                    )}
+                    {voucher.shared ? (
+                      <Badge variant="ok" data-testid="shared-badge">
+                        Compartido
+                      </Badge>
+                    ) : null}
+                    <ShareButton
+                      voucherId={voucher.id}
+                      shared={voucher.shared}
+                      subject={subject}
+                      isTrial={voucher.isTrial}
+                    />
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
         </FeedbackProvider>
       )}
     </SectionCard>

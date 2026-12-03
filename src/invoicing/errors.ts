@@ -57,3 +57,12 @@ export function cleanErrorText(text: string, secrets: readonly string[] = []): s
   for (const piece of secrets.flatMap(secretPieces)) clean = clean.replaceAll(piece, HIDDEN);
   return clean.replace(LONG_BASE64, HIDDEN).replace(/\s+/g, " ").trim().slice(0, MAX_ERROR_TEXT);
 }
+
+/**
+ * El CUIT del emisor tal como puede aparecer en un texto de ARCA: solo dígitos y con guiones (20-11111111-2). Se
+ * tapa con `cleanErrorText` en todo motivo que se guarda o se muestra: el CUIT va solo en el PDF.
+ */
+export function cuitForms(cuit: string): string[] {
+  const digits = cuit.replace(/\D/g, "");
+  return digits.length === 11 ? [digits, `${digits.slice(0, 2)}-${digits.slice(2, 10)}-${digits.slice(10)}`] : [];
+}

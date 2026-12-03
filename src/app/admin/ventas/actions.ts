@@ -4,7 +4,6 @@ import { redirect } from "next/navigation";
 import { after } from "next/server";
 import { z } from "zod";
 import { requireAdmin } from "@/admin/auth/require-admin";
-import { currentEnvironment } from "@/admin/billing/environment";
 import {
   ElectronicInvoiceError,
   InvoiceNotAllowedError,
@@ -83,7 +82,7 @@ export async function markInvoicePendingAction(saleId: string): Promise<void> {
 
   let outcome: InvoiceUndoOutcome = "done";
   try {
-    await markInvoicePending(await getDb(), saleId, currentEnvironment());
+    await markInvoicePending(await getDb(), saleId);
   } catch (error) {
     if (!(error instanceof InvoiceNotAllowedError)) throw error;
     outcome = undoRefusal(error);

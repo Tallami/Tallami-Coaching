@@ -25,11 +25,12 @@ import {
 import { INCOME_STATUSES, type InvoiceType } from "@/admin/catalog";
 import { todayInArgentina } from "@/admin/dates";
 import { fieldErrorsOf } from "@/admin/form-errors";
+import { LOCAL_COUNTRY } from "@/admin/billing/local-customer";
 import { addDays } from "@/admin/metrics/period";
 import type { UninvoicedTotals } from "@/admin/metrics/pending";
 import { saleRowColumns, toSaleRow, type SaleRow } from "@/admin/sales/sale-row";
 import type { Db } from "@/db/client";
-import { customers, electronicVouchers, orders, sales } from "@/db/schema";
+import { customers, electronicVouchers, sales } from "@/db/schema";
 import { isUuid } from "@/db/uuid";
 import { SERVICE_DATE_MARGIN_DAYS, type ArcaEnvironment } from "@/invoicing/policy";
 
@@ -55,11 +56,18 @@ export class InvalidInvoiceError extends Error {
   }
 }
 
+/** A cuántos alumnos nombra el rechazo de un lote. */
+const MAX_NAMED_REJECTIONS = 5;
+
+function defaultRejectionMessage(rejected: number): string {
+  return `${rejected === 1 ? "Una de las ventas elegidas ya no se puede marcar" : `${rejected} de las ventas elegidas ya no se pueden marcar`}: ya tiene factura, no está cobrada o no existe. No se cambió ninguna; recargá la página y elegí de nuevo.`;
+}
+
 /** Alguna venta elegida no se puede marcar (ya tiene factura, no está cobrada o no existe). No se cambió ninguna. */
 export class InvoiceNotAllowedError extends Error {
   constructor(
     readonly rejected: number,
-    message: string = `${rejected === 1 ? "Una de las ventas elegidas ya no se puede marcar" : `${rejected} de las ventas elegidas ya no se pueden marcar`}: ya tiene factura, no está cobrada o no existe. No se cambió ninguna; recargá la página y elegí de nuevo.`,
+    message: string = defaultRejectionMessage(rejected),
   ) {
     super(message);
     this.name = "InvoiceNotAllowedError";
@@ -89,7 +97,7 @@ export const ELECTRONIC_INVOICE_MESSAGES = {
 } as const;
 
 /**
- * La venta tiene una factura electrónica (autorizada o pendiente) en el ambiente de ahora: la factura ya
+ * La venta tiene una factura electrónica de producción o local (autorizada o pendiente): la factura ya
  * está en ARCA, o la está esperando, y no se marca ni se deshace a mano. Es un `InvoiceNotAllowedError`: quien
  * ya maneja ese rechazo lo sigue manejando.
  */
@@ -101,24 +109,21 @@ export class ElectronicInvoiceError extends InvoiceNotAllowedError {
 }
 
 /**
- * El ambiente cuyas facturas electrónicas cuentan para estas reglas: el de la configuración de ahora o, con la
- * facturación apagada, producción (lo único que de verdad está en ARCA).
+ * Los ambientes cuyas facturas son de verdad (producción) o hacen de ello (el servidor falso, `local`): esas
+ * mandan sobre la venta sea cual sea la configuración de ahora. Las de homologación son solo una prueba: nunca
+ * bloquean una venta, nunca la sacan de una lista ni cuentan como su factura.
  */
-const DEFAULT_ENVIRONMENT: ArcaEnvironment = "produccion";
+export const BINDING_ENVIRONMENTS: readonly ArcaEnvironment[] = ["produccion", "local"];
 
-/** Tira `ElectronicInvoiceError` si alguna de las ventas tiene su factura electrónica en `environment`. */
-async function assertNoElectronicInvoice(
-  db: Db,
-  ids: readonly string[],
-  environment: ArcaEnvironment,
-): Promise<void> {
+/** Tira `ElectronicInvoiceError` si alguna de las ventas tiene su factura electrónica de producción o local. */
+async function assertNoElectronicInvoice(db: Db, ids: readonly string[]): Promise<void> {
   const found = await db
     .select({ status: electronicVouchers.status })
     .from(electronicVouchers)
     .where(
       and(
         inArray(electronicVouchers.saleId, [...ids]),
-        eq(electronicVouchers.environment, environment),
+        inArray(electronicVouchers.environment, [...BINDING_ENVIRONMENTS]),
         eq(electronicVouchers.kind, "invoice"),
       ),
     );
@@ -131,16 +136,28 @@ type InvoiceValues =
   | { invoiceStatus: "issued"; invoiceType: InvoiceType; invoiceNumber: string; invoicedOn: string }
   | { invoiceStatus: "not_required"; invoiceType: null; invoiceNumber: null; invoicedOn: null };
 
+/** Qué dice el rechazo de un lote: cuántas no se pueden marcar y de qué alumnos son (las primeras). */
+async function rejectedMessage(db: Db, rejectedIds: readonly string[]): Promise<string> {
+  const shown = rejectedIds.slice(0, MAX_NAMED_REJECTIONS);
+  const rows = shown.length === 0 ? [] : await db
+    .select({ name: customers.name })
+    .from(sales)
+    .innerJoin(customers, eq(customers.id, sales.customerId))
+    .where(inArray(sales.id, [...shown]));
+  const names = rows.map((row) => row.name).join(", ");
+  const more = rejectedIds.length > rows.length && rows.length > 0 ? " y otras" : "";
+  return defaultRejectionMessage(rejectedIds.length) + (names ? ` Las que no se pueden marcar: ${names}${more}.` : "");
+}
+
 /** Marca `ids` con `values` si todas se pueden marcar; si no, no toca ninguna. */
 async function applyInvoice(
   db: Db,
   ids: readonly string[],
   values: InvoiceValues,
   today: string,
-  environment: ArcaEnvironment,
 ): Promise<{ updated: number }> {
   return db.transaction(async (tx) => {
-    await assertNoElectronicInvoice(tx, ids, environment);
+    await assertNoElectronicInvoice(tx, ids);
     const updated = await tx
       .update(sales)
       .set(values)
@@ -155,7 +172,10 @@ async function applyInvoice(
       )
       .returning({ id: sales.id });
     // Tirar acá deshace la transacción: el lote es todo o nada.
-    if (updated.length !== ids.length) throw new InvoiceNotAllowedError(ids.length - updated.length);
+    if (updated.length !== ids.length) {
+      const done = new Set(updated.map((row) => row.id));
+      throw new InvoiceNotAllowedError(ids.length - updated.length, await rejectedMessage(tx, ids.filter((id) => !done.has(id))));
+    }
     return { updated: updated.length };
   });
 }
@@ -171,7 +191,6 @@ export async function markInvoiced(
   ids: readonly string[],
   invoice: InvoiceInput,
   now: Date = new Date(),
-  environment: ArcaEnvironment = DEFAULT_ENVIRONMENT,
 ): Promise<{ updated: number }> {
   const parsed = markInvoicedSchema.safeParse({ ...invoice, ids });
   if (!parsed.success) throw new InvalidInvoiceError(fieldErrorsOf(parsed.error));
@@ -184,7 +203,6 @@ export async function markInvoiced(
     chosen,
     { invoiceStatus: "issued", invoiceType: type, invoiceNumber: number, invoicedOn: issuedOn },
     today,
-    environment,
   );
 }
 
@@ -193,7 +211,6 @@ export async function markInvoiceNotRequired(
   db: Db,
   ids: readonly string[],
   now: Date = new Date(),
-  environment: ArcaEnvironment = DEFAULT_ENVIRONMENT,
 ): Promise<{ updated: number }> {
   const parsed = markNotRequiredSchema.safeParse({ ids });
   if (!parsed.success) throw new InvalidInvoiceError(fieldErrorsOf(parsed.error));
@@ -202,7 +219,6 @@ export async function markInvoiceNotRequired(
     parsed.data.ids,
     { invoiceStatus: "not_required", invoiceType: null, invoiceNumber: null, invoicedOn: null },
     todayInArgentina(now),
-    environment,
   );
 }
 
@@ -222,13 +238,12 @@ export async function markInvoiceNotRequired(
 export async function markInvoicePending(
   db: Db,
   id: string,
-  environment: ArcaEnvironment = DEFAULT_ENVIRONMENT,
 ): Promise<{ updated: number }> {
   if (!isUuid(id)) {
     throw new InvalidInvoiceError({ ids: "La venta no es válida. Recargá la página y volvé a intentar." });
   }
   // Una factura electrónica (autorizada o pendiente) no se deshace desde acá: se anula con una nota de crédito.
-  await assertNoElectronicInvoice(db, [id.toLowerCase()], environment);
+  await assertNoElectronicInvoice(db, [id.toLowerCase()]);
   const updated = await db
     .update(sales)
     .set({ invoiceStatus: "pending", invoiceType: null, invoiceNumber: null, invoicedOn: null })
@@ -254,37 +269,31 @@ export async function markInvoicePending(
 }
 
 /**
- * Con la facturación automática encendida, la lista de lo que falta facturar a mano deja afuera lo que ya tiene
- * su camino: las ventas con su factura electrónica en este ambiente (autorizada, o pendiente y a la vista en
- * "Para revisar") y las de la web cobradas en los últimos 10 días (las anota la tarea diaria).
+ * Las ventas que se pueden facturar (las que acepta `markInvoiced`), con `today` como último día de cobro. Con
+ * `hideVouchered` (la facturación automática encendida) quedan afuera las que ya tienen su factura electrónica de
+ * producción o local: la autorizada ya marcó la venta y la pendiente está a la vista en "Para revisar". Una venta
+ * cobrada sin comprobante nunca queda afuera, sea cual sea su origen o su fecha; los de homologación no cuentan.
  */
-export interface UninvoicedScope {
-  environment: ArcaEnvironment;
-}
-
-/** Las ventas de la web: las de un pedido de Mercado Pago. */
-const WEB_PROVIDER = "mercadopago";
-
-/** Las ventas que se pueden facturar (las que acepta `markInvoiced`), con `today` como último día de cobro. */
-function uninvoicedCondition(today: string, scope?: UninvoicedScope) {
+function uninvoicedCondition(today: string, hideVouchered: boolean = false) {
   const base = and(
     inArray(sales.status, [...INCOME_STATUSES]),
     isNotNull(sales.paidOn),
     lte(sales.paidOn, today),
     eq(sales.invoiceStatus, "pending"),
   );
-  if (!scope) return base;
+  if (!hideVouchered) return base;
   return and(
     base,
     sql`not exists (select 1 from ${electronicVouchers} where ${electronicVouchers.saleId} = ${sales.id}
-      and ${electronicVouchers.environment} = ${scope.environment} and ${electronicVouchers.kind} = 'invoice')`,
-    sql`not (${sales.paidOn} >= ${addDays(today, -SERVICE_DATE_MARGIN_DAYS)}
-      and exists (select 1 from ${orders} where ${orders.saleId} = ${sales.id} and ${orders.provider} = ${WEB_PROVIDER}))`,
+      and ${electronicVouchers.kind} = 'invoice' and ${electronicVouchers.environment} in (${sql.join(
+        BINDING_ENVIRONMENTS.map((environment) => sql`${environment}`),
+        sql`, `,
+      )}))`,
   );
 }
 
 /** Las ventas de un alumno de Argentina o sin país: las únicas a las que el panel les emite la Factura C. */
-const hasLocalCustomer = or(isNull(customers.country), eq(customers.country, "AR"));
+const hasLocalCustomer = or(isNull(customers.country), eq(customers.country, LOCAL_COUNTRY));
 
 /**
  * Cuántas ventas se pueden facturar y cuánto suman en pesos y en dólares, de
@@ -294,7 +303,7 @@ const hasLocalCustomer = or(isNull(customers.country), eq(customers.country, "AR
 export async function countUninvoicedSales(
   db: Db,
   now: Date,
-  scope?: UninvoicedScope,
+  hideVouchered: boolean = false,
 ): Promise<UninvoicedTotals> {
   const [row] = await db
     .select({
@@ -303,7 +312,7 @@ export async function countUninvoicedSales(
       usdMinor: sql<number>`coalesce(sum(${sales.amountUsdMinor}), 0)`.mapWith(Number),
     })
     .from(sales)
-    .where(uninvoicedCondition(todayInArgentina(now), scope));
+    .where(uninvoicedCondition(todayInArgentina(now), hideVouchered));
   return row ?? { count: 0, arsMinor: 0, usdMinor: 0 };
 }
 
@@ -316,13 +325,13 @@ export async function listUninvoicedSales(
   db: Db,
   now: Date,
   limit: number = UNINVOICED_LIMIT,
-  scope?: UninvoicedScope,
+  hideVouchered: boolean = false,
 ): Promise<{ rows: SaleRow[]; truncated: boolean }> {
   const rows = await db
     .select(saleRowColumns)
     .from(sales)
     .innerJoin(customers, eq(sales.customerId, customers.id))
-    .where(uninvoicedCondition(todayInArgentina(now), scope))
+        .where(uninvoicedCondition(todayInArgentina(now), hideVouchered))
     .orderBy(desc(sales.paidOn), desc(sales.createdAt), desc(sales.id))
     .limit(limit + 1);
   return { rows: rows.slice(0, limit).map(toSaleRow), truncated: rows.length > limit };
@@ -330,22 +339,33 @@ export async function listUninvoicedSales(
 
 /**
  * Las ventas a las que el panel les puede emitir la Factura C de una vez (las de la lista de lo que falta facturar
- * de un alumno de Argentina o sin país), las más viejas primero: hasta `limit` ids y cuántas hay en total.
+ * de un alumno de Argentina o sin país, sin comprobante tampoco en `environment`), en el orden en que hay que
+ * emitirlas: primero las que están en término (cobradas hace 10 días o menos) de la más vieja a la más nueva, y
+ * después las demás. ARCA no acepta una fecha anterior a la del último comprobante, y una factura fuera de
+ * término sale con la de hoy: emitida primero, dejaría fuera de término a todas las que le siguen. Hasta
+ * `limit` ids y cuántas hay en total.
  */
 export async function listIssuableSaleIds(
   db: Db,
   now: Date,
-  scope: UninvoicedScope,
+  environment: ArcaEnvironment,
   limit: number,
 ): Promise<{ ids: string[]; total: number }> {
-  const where = and(uninvoicedCondition(todayInArgentina(now), scope), hasLocalCustomer);
+  const today = todayInArgentina(now);
+  const where = and(
+    uninvoicedCondition(today, true),
+    hasLocalCustomer,
+    sql`not exists (select 1 from ${electronicVouchers} where ${electronicVouchers.saleId} = ${sales.id}
+      and ${electronicVouchers.kind} = 'invoice' and ${electronicVouchers.environment} = ${environment})`,
+  );
+  const outOfTerm = sql`case when ${sales.paidOn} >= ${addDays(today, -SERVICE_DATE_MARGIN_DAYS)} then 0 else 1 end`;
   const [rows, [counted]] = await Promise.all([
     db
       .select({ id: sales.id })
       .from(sales)
       .innerJoin(customers, eq(sales.customerId, customers.id))
       .where(where)
-      .orderBy(asc(sales.paidOn), asc(sales.createdAt), asc(sales.id))
+      .orderBy(outOfTerm, asc(sales.paidOn), asc(sales.createdAt), asc(sales.id))
       .limit(limit),
     db.select({ total: count() }).from(sales).innerJoin(customers, eq(sales.customerId, customers.id)).where(where),
   ]);

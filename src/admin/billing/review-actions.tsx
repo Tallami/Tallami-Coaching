@@ -7,6 +7,7 @@ import { Field } from "@/admin/ui/field";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
+  dismissCreditNoteAction,
   issueAllManualInvoicesAction,
   issueCreditNoteAction,
   issueManualInvoiceAction,
@@ -167,49 +168,98 @@ export function IssueAllButton({ count, batch }: { count: number; batch: number 
   );
 }
 
-/** "Emitir por el total" de un contracargo, con confirmación. */
-export function IssueTotalCreditButton({ saleId, subject, remaining }: { saleId: string; subject: string; remaining: string }) {
+/** "Emitir por el total" de un contracargo, con confirmación. Manda lo anulado que vio el formulario. */
+export function IssueTotalCreditButton({
+  saleId,
+  student,
+  subject,
+  remaining,
+  creditedMinor,
+}: {
+  saleId: string;
+  student: string;
+  subject: string;
+  remaining: string;
+  creditedMinor: number;
+}) {
   return (
     <ConfirmAction
       label="Emitir por el total"
       subject={subject}
-      title={`¿Emitir la nota de crédito por ${remaining}?`}
+      title={`¿Emitir la nota de crédito por ${remaining} de ${student}?`}
       description="Es por todo lo que falta anular de la factura. Mercado Pago todavía puede devolverte la plata si ganás la disputa, pero una nota de crédito autorizada por ARCA no se deshace."
       confirmLabel="Sí, emitir la nota de crédito"
-      action={() => issueCreditNoteAction(saleId, new FormData())}
+      action={() => {
+        const formData = new FormData();
+        formData.set("credited", String(creditedMinor));
+        return issueCreditNoteAction(saleId, formData);
+      }}
     />
   );
 }
 
-/** El formulario del monto de la nota de crédito de un reembolso parcial: en pesos, hasta lo que queda por anular. */
-export function PartialCreditForm({ saleId, subject, remaining, credited }: { saleId: string; subject: string; remaining: string; credited: string }) {
+/** "No requiere nota de crédito": la venta sale de la lista y no vuelve por este hecho. */
+export function DismissCreditButton({ saleId, student, subject }: { saleId: string; student: string; subject: string }) {
+  return (
+    <ConfirmAction
+      label="No requiere nota de crédito"
+      subject={subject}
+      title={`¿${student} no necesita nota de crédito?`}
+      description="La venta sale de «Notas de crédito por emitir» y no vuelve a aparecer por este reembolso o contracargo (por ejemplo, si ganaste la disputa). No se emite nada en ARCA."
+      confirmLabel="Sí, no hace falta"
+      action={() => dismissCreditNoteAction(saleId)}
+    />
+  );
+}
+
+/**
+ * El formulario del monto de la nota de crédito de un reembolso parcial: en pesos, hasta lo que queda por anular.
+ * Manda también lo anulado que vio al dibujarse (`credited`): si otra nota se emitió mientras tanto, el servidor no
+ * emite nada. Con un error en el monto, el foco va al campo; al emitirse, el campo se vacía.
+ */
+export function PartialCreditForm({
+  saleId,
+  subject,
+  remaining,
+  creditedMinor,
+}: {
+  saleId: string;
+  subject: string;
+  remaining: string;
+  creditedMinor: number;
+}) {
   const { run, isBusy } = useFeedback();
+  const [amount, setAmount] = useState("");
   const [error, setError] = useState<string | undefined>();
+  const inputRef = useRef<HTMLInputElement>(null);
   const fieldId = useId();
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const formData = new FormData(event.currentTarget);
     const outcome = await run(() => issueCreditNoteAction(saleId, formData));
-    setError(outcome.fieldErrors?.amount);
+    const fieldError = outcome.fieldErrors?.amount;
+    setError(fieldError);
+    if (fieldError) inputRef.current?.focus();
+    else if (outcome.tone !== "error") setAmount("");
   }
 
   return (
     <form onSubmit={submit} noValidate aria-label={`Nota de crédito de ${subject}`} className="flex flex-col items-start gap-3">
-      <Field
-        id={fieldId}
-        label="Monto a anular, en pesos"
-        hint={`Ya anulado: ${credited}. Queda por anular: ${remaining}.`}
-        error={error}
-        className="w-64"
-      >
+      <input type="hidden" name="credited" value={creditedMinor} />
+      <Field id={fieldId} label="Monto a anular, en pesos" hint={`Se puede anular hasta ${remaining}.`} error={error} className="w-64">
         {(control) => (
           <Input
             {...control}
+            ref={inputRef}
             name="amount"
             inputMode="decimal"
             autoComplete="off"
-            onChange={() => setError(undefined)}
+            value={amount}
+            onChange={(event) => {
+              setAmount(event.target.value);
+              setError(undefined);
+            }}
           />
         )}
       </Field>
@@ -227,7 +277,18 @@ export function PartialCreditForm({ saleId, subject, remaining, credited }: { sa
 }
 
 /** "Compartir en su portal" (con la explicación, antes) o "Dejar de compartir". */
-export function ShareButton({ voucherId, shared, subject }: { voucherId: string; shared: boolean; subject: string }) {
+export function ShareButton({
+  voucherId,
+  shared,
+  subject,
+  isTrial,
+}: {
+  voucherId: string;
+  shared: boolean;
+  /** Qué comprobante es, con el alumno: "Factura C 00005-00000046 de Ana". */
+  subject: string;
+  isTrial: boolean;
+}) {
   if (shared) {
     return (
       <ActionButton
@@ -241,8 +302,11 @@ export function ShareButton({ voucherId, shared, subject }: { voucherId: string;
     <ConfirmAction
       label="Compartir en su portal"
       subject={subject}
-      title="¿Compartir este comprobante con el alumno?"
-      description="El alumno podrá ver y bajar este comprobante, que lleva tus datos."
+      title={`¿Compartir ${subject} con el alumno?`}
+      description={
+        "El alumno podrá ver y bajar este comprobante, que lleva tus datos." +
+        (isTrial ? " Es un comprobante de prueba: no vale ante ARCA, y no conviene que el alumno lo vea." : "")
+      }
       confirmLabel="Compartir"
       action={() => shareVoucherAction(voucherId, true)}
     />

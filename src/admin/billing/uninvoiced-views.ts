@@ -3,6 +3,7 @@
 // lo único que cruza del servidor a la lista (que es un componente de cliente),
 // así no viajan al navegador las notas ni los tipos de cambio de cada venta.
 
+import { isLocalCustomer } from "@/admin/billing/local-customer";
 import { ITEM_LABELS } from "@/admin/catalog";
 import { formatDay } from "@/admin/dates";
 import { monthLabels } from "@/admin/overview/labels";
@@ -39,11 +40,6 @@ export interface UninvoicedGroupView {
   ars: string;
   usd: string;
   rows: UninvoicedRowView[];
-}
-
-/** ¿Es de un alumno de Argentina o sin país? A esas ventas el panel les emite la Factura C; a las del exterior no. */
-function isLocalCustomer(country: string | null): boolean {
-  return country === null || country === "AR";
 }
 
 /** `issuing`: la facturación automática está encendida, así que las ventas de alumnos locales se pueden emitir desde el panel. */

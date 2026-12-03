@@ -1,5 +1,5 @@
 {
-  "id": "e0c5139a-2e1d-4076-a3e0-2dcfcd754c01",
+  "id": "0da595dc-29ed-41f9-ab3d-b19862da0018",
   "prevId": "d18d7fac-3d76-40f4-bc94-8c99fbfe7a94",
   "version": "7",
   "dialect": "postgresql",
@@ -2390,6 +2390,12 @@
         },
         "unused_reminder_sent_at": {
           "name": "unused_reminder_sent_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "credit_note_dismissed_at": {
+          "name": "credit_note_dismissed_at",
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false

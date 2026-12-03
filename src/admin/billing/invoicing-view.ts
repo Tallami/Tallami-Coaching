@@ -7,11 +7,13 @@ import { ITEM_LABELS } from "@/admin/catalog";
 import { formatDay, todayInArgentina } from "@/admin/dates";
 import type { Db } from "@/db/client";
 import type { InvoicingSetup } from "@/invoicing/config";
-import type { ArcaEnvironment, VoucherKind } from "@/invoicing/policy";
+import { cleanErrorText, cuitForms } from "@/invoicing/errors";
+import type { ArcaEnvironment } from "@/invoicing/policy";
 import { listUnusedPurchases, UNUSED_REFUND_DAYS } from "@/invoicing/unused";
 import { formatMoney } from "@/lib/money";
 import { listIssuableSaleIds } from "./invoicing";
 import {
+  VOUCHER_KIND_LABELS,
   formatVoucherNumber,
   listCreditsDue,
   listIssuedVouchers,
@@ -31,9 +33,13 @@ export interface PendingVoucherView {
   amount: string;
   /** "hace 2 días". */
   since: string;
-  /** El motivo de ARCA, o `null` si esperó su turno sin error. */
+  /** El motivo de ARCA, sin el CUIT del emisor, o `null` si esperó su turno sin error. */
   reason: string | null;
   late: boolean;
+  /** El punto de venta con que quedó anotado, solo si no es el de la configuración de ahora; si no, `null`. */
+  otherPointOfSale: number | null;
+  /** Ya se le pidió un número a ARCA con ese punto de venta: no se puede mover al de ahora. */
+  attempted: boolean;
 }
 
 export interface CreditDueView {
@@ -45,6 +51,8 @@ export interface CreditDueView {
   invoice: string;
   invoiceAmount: string;
   credited: string;
+  /** Lo que anulan las notas de esa factura, en centavos: el formulario lo manda de vuelta para no emitir dos veces. */
+  creditedMinor: number;
   remaining: string;
 }
 
@@ -59,7 +67,6 @@ export interface UnusedPurchaseView {
 
 export interface IssuedVoucherView {
   id: string;
-  saleId: string;
   kindLabel: string;
   number: string;
   date: string;
@@ -88,8 +95,6 @@ const ENVIRONMENT_LABELS: Record<ArcaEnvironment, string> = {
   homologacion: "prueba en homologación",
   local: "prueba local",
 };
-
-const KIND_LABELS: Record<VoucherKind, string> = { invoice: "Factura C", credit_note: "Nota de crédito C" };
 
 const HOUR_MS = 3_600_000;
 const HOURS_PER_DAY = 24;
@@ -124,28 +129,31 @@ export async function loadInvoicingView(db: Db, setup: InvoicingSetup, now: Date
     config ? listCreditsDue(db, config) : [],
     listUnusedPurchases(db, now, UNUSED_REFUND_DAYS),
     listIssuedVouchers(db),
-    config ? listIssuableSaleIds(db, now, { environment: config.environment }, 1) : { ids: [], total: 0 },
+    config ? listIssuableSaleIds(db, now, config.environment, 1) : { ids: [], total: 0 },
   ]);
   return {
     status: toStatusView(setup),
     pending: pending.map((row) => ({
       id: row.id,
-      kindLabel: KIND_LABELS[row.kind],
+      kindLabel: VOUCHER_KIND_LABELS[row.kind],
       student: row.studentName,
       item: ITEM_LABELS[row.item],
       amount: formatMoney(row.amountArsMinor, "ARS"),
       since: pendingSince(row.createdAt, now),
-      reason: row.lastError,
+      reason: row.lastError === null || !config ? row.lastError : cleanErrorText(row.lastError, cuitForms(config.cuit)),
       late: row.late,
+      otherPointOfSale: config && row.pointOfSale !== config.pointOfSale ? row.pointOfSale : null,
+      attempted: row.attempted,
     })),
     creditsDue: creditsDue.map((row) => ({
       saleId: row.saleId,
       cause: row.cause,
       student: row.studentName,
       item: ITEM_LABELS[row.item],
-      invoice: `${KIND_LABELS.invoice} ${formatVoucherNumber(row.pointOfSale, row.invoiceNumber)}`,
+      invoice: `${VOUCHER_KIND_LABELS.invoice} ${formatVoucherNumber(row.pointOfSale, row.invoiceNumber)}`,
       invoiceAmount: formatMoney(row.invoiceAmountArsMinor, "ARS"),
       credited: formatMoney(row.creditedArsMinor, "ARS"),
+      creditedMinor: row.creditedArsMinor,
       remaining: formatMoney(row.remainingArsMinor, "ARS"),
     })),
     unused: unused.map((row) => ({
@@ -158,8 +166,7 @@ export async function loadInvoicingView(db: Db, setup: InvoicingSetup, now: Date
     })),
     issued: issued.map((row) => ({
       id: row.id,
-      saleId: row.saleId,
-      kindLabel: KIND_LABELS[row.kind],
+      kindLabel: VOUCHER_KIND_LABELS[row.kind],
       number: formatVoucherNumber(row.pointOfSale, row.number),
       date: formatDay(row.issuedOn),
       student: row.studentName,

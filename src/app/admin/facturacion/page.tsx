@@ -35,10 +35,10 @@ export default async function BillingPage(props: PageProps<"/admin/facturacion">
   const now = new Date();
   const setup = readInvoicingSetup();
   // Con la facturación encendida, la lista de lo que falta facturar a mano deja afuera lo que ya tiene su camino.
-  const scope = setup.on ? { environment: setup.config.environment } : undefined;
+  const hideVouchered = setup.on;
   const [uninvoiced, totals, sales, settings, invoicing] = await Promise.all([
-    listUninvoicedSales(db, now, UNINVOICED_LIMIT, scope),
-    countUninvoicedSales(db, now, scope),
+    listUninvoicedSales(db, now, UNINVOICED_LIMIT, hideVouchered),
+    countUninvoicedSales(db, now, hideVouchered),
     loadMetricSales(db, now),
     getMonotributoSettings(db),
     loadInvoicingView(db, setup, now),

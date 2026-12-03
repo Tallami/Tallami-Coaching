@@ -57,7 +57,8 @@ const WEB_PROVIDER = "mercadopago";
 /**
  * Las ventas de la web cobradas en los últimos 10 días (los que ARCA acepta para la fecha del cobro), con la
  * factura pendiente en el panel y sin factura en este ambiente: la tarea de su pago no llegó a pedirla (se cortó,
- * o la facturación estaba apagada). Las más viejas primero. Las de antes quedan para el panel, a mano.
+ * o la facturación estaba apagada). Las más viejas primero. Las de antes quedan para el panel, que
+ * las lista en «Por facturar» con su botón de emitir (igual que a toda venta cobrada sin comprobante).
  */
 async function salesWithoutInvoice(db: Db, config: InvoicingConfig, now: Date): Promise<string[]> {
   const today = todayInArgentina(now);

@@ -2,7 +2,12 @@ import Link from "next/link";
 import type { BillingData } from "@/admin/billing/billing-data";
 import type { InvoicingAction } from "@/admin/billing/form-state";
 import type { CreditDueView, InvoicingViewData, PendingVoucherView, UnusedPurchaseView } from "@/admin/billing/invoicing-view";
-import { IssueTotalCreditButton, PartialCreditForm, RetryVoucherButton } from "@/admin/billing/review-actions";
+import {
+  DismissCreditButton,
+  IssueTotalCreditButton,
+  PartialCreditForm,
+  RetryVoucherButton,
+} from "@/admin/billing/review-actions";
 import { FeedbackProvider } from "@/admin/billing/review-feedback";
 import { ReviewGroup } from "@/admin/billing/review-group";
 import { UninvoicedSection } from "@/admin/billing/uninvoiced-section";
@@ -40,7 +45,7 @@ function PendingGroup({ pending }: { pending: readonly PendingVoucherView[] }) {
       testId="pending-vouchers"
       title="Comprobantes pendientes en ARCA"
       count={pending.length}
-      description="ARCA todavía no los autorizó. Se reintentan solos con cada pago y una vez por día; también los podés reintentar acá."
+      description="ARCA todavía no los autorizó. Se reintentan solos con cada pago y una vez por día; también los podés reintentar acá, y antes de emitir una factura nueva el panel reintenta estos."
     >
       <ul className={listClasses}>
         {pending.map((voucher) => {
@@ -59,6 +64,15 @@ function PendingGroup({ pending }: { pending: readonly PendingVoucherView[] }) {
                     <span className="font-bold">Motivo: </span>
                     {voucher.reason ?? "esperando su turno de emisión, sin error de ARCA."}
                   </p>
+                  {voucher.otherPointOfSale !== null ? (
+                    <p className="mt-1 text-[0.9375rem]" data-testid="other-point-of-sale">
+                      <span className="font-bold">Punto de venta {voucher.otherPointOfSale}:</span> no es el de la
+                      configuración de ahora.{" "}
+                      {voucher.attempted
+                        ? "Ya se le pidió un número a ARCA con ese punto de venta, así que no se mueve solo: para emitirla volvé a ponerlo en la configuración."
+                        : "Como todavía no se le pidió nada a ARCA, al reintentar pasa al punto de venta de ahora."}
+                    </p>
+                  ) : null}
                   {voucher.late ? (
                     <Badge variant="warn" className="mt-1">
                       Fuera de término
@@ -83,7 +97,7 @@ function CreditsGroup({ credits }: { credits: readonly CreditDueView[] }) {
       testId="credits-due"
       title="Notas de crédito por emitir"
       count={credits.length}
-      description="Un reembolso parcial y un contracargo no emiten la nota de crédito solos: ARCA no deja deshacerla, así que la decidís vos. En un reembolso parcial escribí cuánto se devolvió (Mercado Pago no nos dice el monto); en un contracargo se anula todo."
+      description="Un reembolso parcial y un contracargo no emiten la nota de crédito solos: ARCA no deja deshacerla, así que la decidís vos. En un reembolso parcial escribí cuánto se devolvió (Mercado Pago no nos dice el monto); en un contracargo se anula todo lo que falta. Si no hace falta ninguna (ganaste la disputa), «No requiere nota de crédito» la saca de la lista."
     >
       <ul className={listClasses}>
         {credits.map((credit) => {
@@ -102,9 +116,16 @@ function CreditsGroup({ credits }: { credits: readonly CreditDueView[] }) {
                 </div>
                 {credit.cause === "charged_back" ? (
                   <div className="flex flex-col items-start gap-1">
-                    <IssueTotalCreditButton saleId={credit.saleId} subject={subject} remaining={credit.remaining} />
+                    <IssueTotalCreditButton
+                      saleId={credit.saleId}
+                      student={credit.student}
+                      subject={subject}
+                      remaining={credit.remaining}
+                      creditedMinor={credit.creditedMinor}
+                    />
                     <p className="text-[0.875rem] text-ink-2">
-                      Queda por anular: <span className="tabular-nums">{credit.remaining}</span>.
+                      {credit.creditedMinor > 0 ? `Ya anulado: ${credit.credited}. ` : ""}Queda por anular:{" "}
+                      <span className="tabular-nums">{credit.remaining}</span>.
                     </p>
                   </div>
                 ) : (
@@ -112,9 +133,12 @@ function CreditsGroup({ credits }: { credits: readonly CreditDueView[] }) {
                     saleId={credit.saleId}
                     subject={subject}
                     remaining={credit.remaining}
-                    credited={credit.credited}
+                    creditedMinor={credit.creditedMinor}
                   />
                 )}
+              </div>
+              <div className="mt-3 border-t-2 border-ink pt-3">
+                <DismissCreditButton saleId={credit.saleId} student={credit.student} subject={subject} />
               </div>
             </li>
           );
@@ -158,7 +182,9 @@ function UnusedGroup({ unused }: { unused: readonly UnusedPurchaseView[] }) {
  * sin usar.
  */
 export function ReviewSection({ data, invoicing, invoiceAction, savedNotice }: ReviewSectionProps) {
-  const issuing = invoicing.status.on ? { issuableCount: invoicing.issuableCount } : undefined;
+  const issuing = invoicing.status.on
+    ? { issuableCount: invoicing.issuableCount, pendingCount: invoicing.pending.length }
+    : undefined;
   return (
     <SectionCard
       id="para-revisar"

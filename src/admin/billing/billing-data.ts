@@ -1,7 +1,9 @@
 // Todo lo que muestra la pantalla de Facturación, calculado de una vez con
 // funciones puras. La página lee la lista de ventas por facturar, las ventas de
 // las métricas y la configuración, llama a `buildBilling` y le pasa el
-// resultado a `BillingView`: así el armado se prueba sin base de datos.
+// resultado a `BillingView`: así el armado se prueba sin base de datos. Lo de los
+// comprobantes electrónicos (estado, pendientes, notas de crédito, emitidos) no pasa
+// por acá: lo arma `invoicing-view.ts`.
 //
 // Las ventas por facturar y el resumen de 12 meses salen de lecturas distintas
 // (la lista necesita todas las columnas; el resumen y el monotributo, las de las

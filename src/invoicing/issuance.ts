@@ -29,8 +29,9 @@ import { todayInArgentina } from "@/admin/dates";
 import { addDays } from "@/admin/metrics/period";
 import type { Db } from "@/db/client";
 import { electronicVouchers, invoicingTurn, sales } from "@/db/schema";
+import { errorName } from "@/lib/error-name";
 import type { InvoicingConfig } from "./config";
-import { IssuerRejectedError, IssuerUnavailableError, cleanErrorText } from "./errors";
+import { IssuerRejectedError, IssuerUnavailableError, cleanErrorText, cuitForms } from "./errors";
 import type { AuthorizedVoucher, FoundVoucher, VoucherIssuer, VoucherRequest } from "./issuer";
 import { ATTEMPT_GRACE_MS, ISSUANCE_TURN_MS, SERVICE_DATE_MARGIN_DAYS, VOUCHER_TYPE_CODES } from "./policy";
 
@@ -87,10 +88,6 @@ const TRIAL_ENVIRONMENT = "homologacion";
 /** El reloj de verdad, el del turno y los intentos. Las fechas de los comprobantes salen del `now` del negocio. */
 function clock(): Date {
   return new Date();
-}
-
-function errorName(error: unknown): string {
-  return error instanceof Error ? error.name : typeof error;
 }
 
 /** "00005-00000046": el punto de venta y el número con ceros, como figuran en ARCA. */
@@ -203,7 +200,7 @@ async function releaseTurn(db: Db, holder: string): Promise<void> {
 
 /** El motivo para `lastError`: el de ARCA o el tipo de falla, sin secretos. */
 function failureText(error: unknown, config: InvoicingConfig): string {
-  const secrets = [config.certPem, config.keyPem];
+  const secrets = [config.certPem, config.keyPem, ...cuitForms(config.cuit)];
   if (error instanceof IssuerRejectedError) {
     const codes = error.codes.length > 0 ? ` (${error.codes.join(", ")})` : "";
     return cleanErrorText(`ARCA lo rechazó${codes}: ${error.message}`, secrets);
@@ -540,6 +537,30 @@ async function issueUnderTurn(
   return requestAuthorization(db, issuer, config, holder, row, now);
 }
 
+/**
+ * Una factura pendiente que nunca se le pidió a ARCA (sin número ni intento) y quedó anotada con otro punto de venta
+ * de este ambiente (por ejemplo, una variable mal escrita al principio) pasa al punto de venta de la configuración de
+ * ahora: todavía no existe nada en ARCA con el otro. Una que ya se intentó se queda donde está: ARCA pudo haberla
+ * autorizado con ese punto de venta. Devuelve la fila como quedó.
+ */
+async function movedToConfiguredPointOfSale(db: Db, config: InvoicingConfig, row: Voucher): Promise<Voucher> {
+  const isMisplaced =
+    row.kind === "invoice" &&
+    row.environment === config.environment &&
+    row.pointOfSale !== config.pointOfSale &&
+    row.number === null &&
+    row.attemptStartedAt === null;
+  if (!isMisplaced) return row;
+  const [moved] = await db
+    .update(electronicVouchers)
+    .set({ pointOfSale: config.pointOfSale })
+    .where(
+      and(stillPending(row.id), isNull(electronicVouchers.number), isNull(electronicVouchers.attemptStartedAt)),
+    )
+    .returning();
+  return moved ?? (await current(db, row.id));
+}
+
 /** Emite el comprobante `id` si está pendiente, es de esta configuración y el turno está libre. */
 export async function issueWithTurn(
   db: Db,
@@ -548,8 +569,9 @@ export async function issueWithTurn(
   id: string,
   now: Date,
 ): Promise<Attempt> {
-  const row = await current(db, id);
+  let row = await current(db, id);
   if (row.status === "authorized") return { row, outcome: "authorized" };
+  row = await movedToConfiguredPointOfSale(db, config, row);
   // Un comprobante de otro ambiente o punto de venta no se pide con esta configuración.
   const isOurs = row.environment === config.environment && row.pointOfSale === config.pointOfSale;
   if (!isOurs) return { row, outcome: "pending" };

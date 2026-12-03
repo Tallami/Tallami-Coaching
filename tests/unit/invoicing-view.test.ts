@@ -120,6 +120,8 @@ describe("to review", () => {
             since: "hace 2 días",
             reason: "10016: La fecha es anterior a la del último comprobante.",
             late: true,
+            otherPointOfSale: null,
+            attempted: false,
           },
         ],
       }),
@@ -139,8 +141,9 @@ describe("to review", () => {
       item: "Plan de juego",
       invoice: "Factura C 00005-00000046",
       invoiceAmount: "$ 67.500,00",
-      credited: "$ 1.000,00",
-      remaining: "$ 66.500,00",
+      credited: "$ 0,00",
+      creditedMinor: 0,
+      remaining: "$ 67.500,00",
     };
     const markup = render(
       emptyView({
@@ -154,7 +157,11 @@ describe("to review", () => {
     expect(markup).toContain("Notas de crédito por emitir");
     expect(markup).toContain("Reembolso parcial");
     expect(markup).toContain("Monto a anular, en pesos");
-    expect(markup).toContain("Ya anulado: $ 1.000,00. Queda por anular: $ 66.500,00.");
+    expect(markup).toContain("Se puede anular hasta $ 67.500,00.");
+    // El formulario manda lo anulado que vio, para que un envío repetido no emita una segunda nota.
+    expect(markup).toContain('<input type="hidden" name="credited" value="0"/>');
+    // Cada fila deja decir que no hace falta nota de crédito.
+    expect(markup.match(/>No requiere nota de crédito</g)).toHaveLength(2);
     expect(markup).toContain("Contracargo");
     expect(markup).toContain("Emitir por el total");
     // El reembolso parcial no ofrece "por el total": el monto lo pone Tallami.
@@ -216,7 +223,6 @@ describe("to review", () => {
 describe("the issued vouchers", () => {
   const voucher = {
     id: "0b1f1f64-7c5c-4a43-9d4c-3f6a3a2f1b20",
-    saleId: "0b1f1f64-7c5c-4a43-9d4c-3f6a3a2f1b21",
     kindLabel: "Factura C",
     number: "00005-00000046",
     date: "13/11/2026",
@@ -330,5 +336,77 @@ describe("loadInvoicingView", () => {
     expect(view.creditsDue).toEqual([]);
     expect(view.issuableCount).toBe(0);
     expect(view.unused).toMatchObject([{ saleId, student: "Fer Sin Usar", amount: "$ 180.000,00", days: 160 }]);
+  });
+});
+
+describe("the page with no income, and the messages about what is left", () => {
+  const voucher = {
+    id: "0b1f1f64-7c5c-4a43-9d4c-3f6a3a2f1b30",
+    kindLabel: "Factura C",
+    number: "00005-00000046",
+    date: "13/11/2026",
+    student: "Gabi Devuelta",
+    item: "Plan de juego personalizado",
+    amount: "$ 180.000,00",
+    cae: "75157990000046",
+    isTrial: false,
+    late: false,
+    shared: false,
+  };
+  const pending = {
+    id: "0b1f1f64-7c5c-4a43-9d4c-3f6a3a2f1b31",
+    kindLabel: "Nota de crédito C",
+    student: "Gabi Devuelta",
+    item: "Plan de juego personalizado",
+    amount: "$ 180.000,00",
+    since: "hace 1 hora",
+    reason: null,
+    late: false,
+    otherPointOfSale: null,
+    attempted: false,
+  };
+
+  test("with the invoicing on, the review and the issued vouchers show even without income; only the summary is the invitation", () => {
+    const markup = render(emptyView({ pending: [pending], issued: [voucher] }), []);
+
+    expect(markup).toContain("Comprobantes pendientes en ARCA");
+    expect(markup).toContain("Gabi Devuelta");
+    expect(markup).toContain("00005-00000046");
+    expect(markup).toContain("Todavía no hay ventas cobradas");
+    expect(markup).not.toContain("Cobrado y facturado, mes a mes");
+  });
+
+  test("it never says everything is invoiced while a voucher waits for ARCA, and says it when nothing is left", () => {
+    const waiting = render(emptyView({ pending: [pending] }), []);
+    const clear = render(emptyView(), []);
+
+    expect(waiting).not.toContain("Todo lo cobrado está facturado");
+    expect(waiting).toContain("No hay ventas sin comprobante");
+    expect(clear).toContain("Todo lo cobrado está facturado");
+  });
+
+  test("a voucher of another point of sale says so, and whether it can move", () => {
+    const moved = render(emptyView({ pending: [{ ...pending, otherPointOfSale: 4 }] }));
+    const stuck = render(emptyView({ pending: [{ ...pending, otherPointOfSale: 4, attempted: true }] }));
+
+    expect(moved).toContain("Punto de venta 4:");
+    expect(moved).toContain("pasa al punto de venta de ahora");
+    expect(stuck).toContain("no se mueve solo");
+  });
+
+  test("sharing a test voucher warns in the dialog; sharing a real one does not", () => {
+    const trial = render(emptyView({ issued: [{ ...voucher, isTrial: true }] }));
+    const real = render(emptyView({ issued: [voucher] }));
+
+    expect(trial).toContain("comprobante de prueba: no vale ante ARCA");
+    expect(real).not.toContain("comprobante de prueba: no vale ante ARCA");
+    // El diálogo dice de qué comprobante y de qué alumno se trata.
+    expect(real).toContain("¿Compartir Factura C 00005-00000046 de Gabi Devuelta con el alumno?");
+  });
+
+  test("the live region of the notices is in the page from the start, not hidden", () => {
+    const markup = render(emptyView());
+
+    expect(markup).toMatch(/<div aria-live="polite" aria-atomic="true" class="sticky top-3 z-20"><\/div>/);
   });
 });
