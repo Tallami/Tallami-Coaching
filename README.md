@@ -621,9 +621,9 @@ Si falta algo de la configuración, la facturación queda **apagada**: las venta
 
 ### Los trámites en ARCA (una sola vez)
 
-Necesitás tu clave fiscal con **nivel de seguridad 3**. Los nombres de los pasos de ARCA cambian de vez en cuando: si algo no coincide, mandan las guías oficiales de ARCA.
+Necesitás tu clave fiscal con **nivel de seguridad 3** (eso lo dice la guía de la librería que usa el sitio, `arca-sdk`; ARCA no lo aclara en sus páginas, así que si tu nivel es menor y algo no te deja avanzar, subilo). Los nombres de los pasos de ARCA cambian de vez en cuando: si algo no coincide, mandan las guías oficiales de ARCA.
 
-1. **Punto de venta.** En ARCA, servicio "Administración de puntos de venta y domicilios", creá un punto de venta nuevo con el sistema **"Factura electrónica – Monotributo – Web Services"**. Anotá su número: es `ARCA_POINT_OF_SALE`.
+1. **Punto de venta.** En ARCA, buscá el servicio de puntos de venta (suele llamarse "Administración de puntos de venta y domicilios") y creá un punto de venta nuevo con el sistema **"Factura electrónica – Monotributo – Web Services"** (a veces escrito "Webservices" o "Web Service"). **Tiene que ser de tipo Web Services**: no sirve el de "Comprobantes en línea" ni "Factura en línea – Monotributo", y con ese tipo la integración no anda. Anotá su número: es `ARCA_POINT_OF_SALE`.
 2. **El pedido de certificado.** En tu compu, en una terminal en la carpeta del proyecto (en PowerShell), cargá tu CUIT (11 dígitos, sin guiones) y tu nombre, y corré el pedido:
 
    ```powershell
@@ -631,16 +631,16 @@ Necesitás tu clave fiscal con **nivel de seguridad 3**. Los nombres de los paso
    ```
 
    Crea la carpeta `.arca/` con dos archivos: `pedido.csr` (el pedido, que es lo que le subís a ARCA) y `clave-privada.key` (tu clave privada: **no se la des a nadie ni la subas a ningún lado**; git la ignora). Si ya existe una clave, no la pisa: el certificado que te dé ARCA solo sirve con esa clave.
-3. **El certificado de prueba (homologación).** En ARCA, con el servicio "WSASS - Autogestión Certificados Homologación", creá un certificado subiendo `pedido.csr`, y autorizalo para el servicio **wsfe** (facturación electrónica) con tu punto de venta. Descargá el certificado y guardalo como `.arca/certificado.crt`. Si no encontrás el servicio en tu cuenta, hay que agregarlo en el "Administrador de Relaciones de Clave Fiscal".
-4. **Probar en homologación.** Cargá en la terminal el ambiente de prueba, tu CUIT y el número del punto de venta que creaste (si ARCA de prueba no lo acepta, probá con `1`) y corré la prueba:
+3. **El certificado de prueba (homologación).** Los certificados de prueba se manejan en el servicio **WSASS** ("Autoservicio de Acceso a APIs de Homologación"). Si no aparece en tu cuenta, primero agregalo en el "Administrador de Relaciones de Clave Fiscal" (se pide ahí, con tu clave fiscal). En WSASS creá un certificado subiendo `pedido.csr` y autorizá el certificado para el servicio **wsfe** (facturación electrónica). El punto de venta no se vincula acá: ya lo creaste en el paso 1. Descargá el certificado y guardalo como `.arca/certificado.crt`.
+4. **Probar en homologación.** Cargá en la terminal el ambiente de prueba, tu CUIT y el número del punto de venta que creaste (si ARCA de prueba no lo acepta, probá con `1`: es una suposición mía, no figura en la documentación de ARCA) y corré la prueba:
 
    ```powershell
    $env:ARCA_ENVIRONMENT="homologacion"; $env:ARCA_CUIT="20123456789"; $env:ARCA_POINT_OF_SALE="1"; npm run arca:probar
    ```
 
    Lee el certificado y la clave de `.arca/`, inicia sesión en ARCA de prueba y emite **una** Factura C de $1. Tiene que mostrar el CAE, el número y la fecha. Nunca muestra el certificado, la clave ni los tokens. Si falla, el mensaje dice por dónde mirar (casi siempre es la autorización de wsfe o el número del punto de venta). El ticket de acceso queda guardado en `.arca/` y dura 12 horas: ARCA no da otro enseguida, así que repetir la prueba en ese rato anda igual. La prueba se niega a correr con `ARCA_ENVIRONMENT=produccion`.
-5. **El certificado de verdad (producción).** Repetí el paso 3 con el servicio **"Administración de Certificados Digitales"** (con el mismo `pedido.csr`), autorizá el certificado a **wsfe** en el **"Administrador de Relaciones de Clave Fiscal"** para tu CUIT y el punto de venta, y descargalo.
-6. **Cargar las variables en Vercel** (Project Settings → Environment Variables; las secretas, como «Secret»; ver `.env.example` con los comentarios de cada una):
+5. **El certificado de verdad (producción).** Primero fijate que en el **"Administrador de Relaciones de Clave Fiscal"** tengas habilitado el servicio **"Administración de Certificados Digitales"**: si no aparece, agregalo ahí antes de seguir. Después, en ese servicio, creá el certificado de producción con el mismo `pedido.csr`. Por último, volvé al "Administrador de Relaciones", elegí el servicio **wsfe** y autorizá el certificado para ese servicio (el punto de venta no se vincula acá: ya lo creaste en el paso 1). Descargá el certificado.
+6. **Cargar las variables en Vercel** (Project Settings → Environment Variables; las secretas (`ARCA_CERT`, `ARCA_KEY`, `CRON_SECRET`), como «Sensitive», que es como las llama Vercel; ver `.env.example` con los comentarios de cada una):
 
    | Variable | Qué va |
    | --- | --- |
@@ -661,7 +661,7 @@ Necesitás tu clave fiscal con **nivel de seguridad 3**. Los nombres de los paso
 
 Vercel llama una vez por día a `/api/cron/diario` (está en `vercel.json`, a las 9 de Argentina; en el plan gratis Vercel puede demorarla hasta una hora). Esa tarea: reintenta las facturas que quedaron pendientes, factura las ventas de Mercado Pago de los últimos 10 días que se quedaron sin factura y manda el aviso a quienes tienen una compra de 120 días sin usar. Está protegida con `CRON_SECRET`: Vercel lo manda solo en cada llamada, y sin él la tarea responde que falta y no corre. Sin la tarea diaria no se rompe nada: cada pago nuevo reintenta las pendientes, y también el botón "Reintentar" del panel.
 
-Vercel marca los "Cron Jobs" como la forma anterior de programar tareas, y propone "Schedules" (con `schedules` en `vercel.json` y `"requestMethod": "GET"`). Las dos andan y mandan el mismo `Authorization: Bearer <CRON_SECRET>`; este sitio usa la actual (`crons`), que sigue funcionando. Si algún día Vercel la retira, hay que mover la entrada a `schedules` como dice su [guía de migración](https://vercel.com/docs/schedules/migrate-from-cron-jobs).
+Según la documentación de Vercel que revisé (su [guía de migración](https://vercel.com/docs/schedules/migrate-from-cron-jobs)), los "Cron Jobs" (`crons` en `vercel.json`) conviven con "Schedules", la forma nueva (`schedules`, con `"requestMethod": "GET"`); las dos mandan el mismo `Authorization: Bearer <CRON_SECRET>`. Este sitio usa `crons`. Si Vercel cambia el formato de las tareas programadas, hay que migrar la entrada de `vercel.json` con esa guía.
 
 ### Si una factura falla
 
