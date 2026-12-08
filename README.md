@@ -207,6 +207,8 @@ Para que el panel funcione en internet (en Vercel) la base no puede ser la local
 
 **Si ya tenías la web en línea, de antes del VOD review de torneo completo,** corré `npm run db:migrate` *antes* de desplegar: la migración `0007_services_review_de_torneo` hace que la base acepte ese servicio nuevo. Sin ella, los clics en su botón se pierden y no se puede guardar una venta de ese servicio.
 
+**Si ya tenías la web en línea, de antes de la facturación automática,** corré `npm run db:migrate` *antes* de desplegar: la migración `0010_facturacion_automatica` crea las tablas de los comprobantes electrónicos y del acceso a ARCA, y deja de pedir la casilla de adulto en los pedidos. Sin ella, el portal falla para todo alumno con una compra, el checkout no puede crear el pedido (nadie puede pagar) y fallan las páginas de Facturación y de cada venta del panel (ver "Facturación automática" → "Antes de desplegar").
+
 Tres protecciones más, que se hacen en los paneles de Supabase y Vercel:
 
 - **Exigir SSL en la base (Supabase).** La web y el comando de migración ya cifran su conexión, pero la base también tiene que negarse a las que no vengan cifradas: por defecto Supabase las acepta. En Supabase, Database → Settings, sección «SSL Configuration», activá «Enforce SSL on incoming connections». Reinicia la base y hay unos minutos sin servicio: hacelo cuando no estés usando el panel. Los pasos oficiales están en la guía [SSL Enforcement](https://supabase.com/docs/guides/platform/ssl-enforcement). El cifrado que usa la app (`require`) protege contra quien mira el tráfico, pero no verifica que el servidor sea el de Supabase; esa verificación (`verify-full`) pide bajar el certificado raíz que ofrece esa misma sección y no está activada.
@@ -540,7 +542,7 @@ Esta guía sigue a "Portal del alumno": sin el portal andando nadie puede entrar
 
 ### Dejarlo listo
 
-1. **Crear las tablas.** **Antes de desplegar**, corré `npm run db:migrate` como en "Ponerlo en línea", paso 3. La migración `0008_payments_mercadopago` suma los pedidos, las aplicaciones de Temporada Pro y sus links de pago, los pedidos del sitio, los códigos de replay de las ventas y el usuario de Discord de las cuentas del portal. Sin ella fallan la pantalla de compra, los formularios y el portal.
+1. **Crear las tablas.** **Antes de desplegar**, corré `npm run db:migrate` como en "Ponerlo en línea", paso 3. La migración `0008_payments_mercadopago` suma los pedidos, las aplicaciones de Temporada Pro y sus links de pago, los pedidos del sitio, los códigos de replay de las ventas y el usuario de Discord de las cuentas del portal. Sin ella fallan la pantalla de compra, los formularios y el portal. El mismo comando aplica la `0010_facturacion_automatica`, que también va **antes de desplegar**: sin ella el checkout no puede crear el pedido, el portal falla para quien tiene una compra y fallan las páginas de Facturación y de cada venta (ver "Facturación automática" → "Antes de desplegar").
 2. **Crear la aplicación en Mercado Pago.** Entrá a [Tus integraciones](https://www.mercadopago.com.ar/developers/panel/app) con la cuenta de Mercado Pago que va a cobrar y creá una aplicación para pagos online con Checkout Pro. Los nombres de los pasos cambian de vez en cuando: si algo no coincide, mandan las guías oficiales que se linkean acá.
 3. **Las credenciales.** La aplicación tiene dos juegos, y cada uno su *Access Token* ([Credenciales](https://www.mercadopago.com.ar/developers/es/docs/your-integrations/credentials)):
    - **De prueba:** se crean solas con la aplicación (el token empieza con `APP_USR`). Cobran de mentira y sirven para la prueba de abajo.
@@ -596,7 +598,7 @@ Los textos de `/es/terminos`, `/es/reembolsos`, `/es/privacidad` y las preguntas
 
 ### Antes de cobrar de verdad
 
-1. **Cuenta de Mercado Pago, dominio y avisos.** Las credenciales de Mercado Pago y la prueba con usuarios de prueba (arriba), el dominio verificado en Resend para `PUBLIC_EMAIL_FROM`, `ADMIN_ALERT_EMAIL` y las migraciones aplicadas (`npm run db:migrate`, hasta la `0010`).
+1. **Cuenta de Mercado Pago, dominio y avisos.** Las credenciales de Mercado Pago y la prueba con usuarios de prueba (arriba), el dominio verificado en Resend para `PUBLIC_EMAIL_FROM`, `ADMIN_ALERT_EMAIL` y las migraciones aplicadas **antes de desplegar** (`npm run db:migrate`, hasta la `0010`; ver "Facturación automática" → "Antes de desplegar").
 2. **El trámite de ARCA, una sola vez.** Es lo que enciende la factura automática: está todo paso a paso en "Facturación automática". Sin eso, todo funciona menos la factura (las ventas se cobran y quedan por facturar).
 3. **`CRON_SECRET` en Vercel.** Para la tarea diaria (ver "Facturación automática" → "La tarea diaria"). Sin él, los reintentos de facturas siguen pasando con cada pago y desde el botón "Reintentar" del panel; lo que no corre es la tarea diaria (el repaso de ventas sin factura y los avisos de 120 días).
 4. **Recomendado y gratis: inscribir la base de datos en la AAIP** (Trámites a Distancia, con clave fiscal nivel 2).
@@ -605,6 +607,18 @@ Los textos de `/es/terminos`, `/es/reembolsos`, `/es/privacidad` y las preguntas
 7. **La cuenta de Mercado Pago tiene que aceptar coaching** y, si querés cobrar de fuera de Argentina, compradores del exterior; hasta saberlo, desde otro país se paga por PayPal (la web lo dice).
 
 ## Facturación automática
+
+### Antes de desplegar
+
+**Antes de desplegar esta versión**, corré `npm run db:migrate` como en "Panel de admin" → "Ponerlo en línea", paso 3 (en una terminal aparte y con la cadena de migración de Supabase). La migración `drizzle/0010_facturacion_automatica.sql` crea los comprobantes electrónicos, el ticket de acceso de ARCA y el turno de emisión, suma a las ventas las marcas del aviso de 120 días y de «No requiere nota de crédito», y deja de pedir la casilla de adulto en los pedidos. No borra ni cambia datos, y la versión anterior del sitio anda igual con ella: por eso va primero.
+
+Si Vercel despliega antes de la migración, hasta que la corras:
+
+- **el portal** falla para todo alumno que tenga una compra (sus compras leen los comprobantes);
+- **el checkout** no puede crear el pedido: nadie puede pagar;
+- **el panel**: fallan las páginas de Facturación y de cada venta.
+
+Si el proyecto de Vercel está conectado a GitHub, despliega solo apenas algo llega a `main`: corré la migración antes de subir esta versión a `main`.
 
 ### Qué hace y qué no
 
@@ -684,6 +698,8 @@ Variables de entorno (Project Settings → Environment Variables):
 | Variable | Qué hace |
 | --- | --- |
 | `NEXT_PUBLIC_SITE_URL` | Origen público del sitio, sin barra final (por ejemplo `https://tallami.com`). Define canonical, hreflang, Open Graph, `sitemap.xml` y `robots.txt`. Se lee en el build: si la cambiás, volvé a desplegar. También es la dirección a la que quedan atadas las llaves de acceso del panel: si cambia, dejan de servir (ver "La dirección de la web"). |
+
+Una versión que trae una migración nueva (carpeta `drizzle/`) se despliega **después** de correr `npm run db:migrate` (ver "Ponerlo en línea", paso 3): la `0010_facturacion_automatica` es una de esas (ver "Facturación automática" → "Antes de desplegar").
 
 Las variables del portal del alumno (`PORTAL_SESSION_SECRET`, `DISCORD_*` y `GOOGLE_*`) se cargan como dice "Portal del alumno" → "Dejarlo listo". Las direcciones de vuelta de Discord y Google salen de `NEXT_PUBLIC_SITE_URL`. Las de pagos (`MERCADOPAGO_ACCESS_TOKEN`, `MERCADOPAGO_WEBHOOK_SECRET` y `PUBLIC_EMAIL_FROM`), como dice "Pagos" → "Dejarlo listo". Las de la facturación (`ARCA_*` y `CRON_SECRET`), como dice "Facturación automática". La dirección del aviso de Mercado Pago también sale de `NEXT_PUBLIC_SITE_URL`.
 
