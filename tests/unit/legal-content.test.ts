@@ -360,6 +360,36 @@ describe("the new terms (consumer law, no extra steps)", () => {
   });
 });
 
+describe("the FAQ promises the 120 and 150 days only where the terms do", () => {
+  // Lo mismo que los términos y la página de reembolsos: solo las compras de los cuatro servicios hechas en la web
+  // con Mercado Pago (las que el panel avisa y lista); la Temporada Pro se rige por el acuerdo de cada equipo.
+  const LIMITS = {
+    es: { scope: /uno de los cuatro servicios[^.]*en esta web con Mercado Pago/, pro: /Temporada Pro se rige por el acuerdo de cada equipo/ },
+    pt: { scope: /um dos quatro serviços[^.]*neste site com Mercado Pago/, pro: /Temporada Pro segue o acordo de cada equipe/ },
+    en: { scope: /one of the four services[^.]*on this site with Mercado Pago/, pro: /Temporada Pro follows each team's agreement/ },
+  } as const satisfies Record<Locale, { scope: RegExp; pro: RegExp }>;
+  const REFUND_DAY = new RegExp(`\\b${UNUSED_REFUND_DAYS}\\b`);
+
+  test.each(LOCALES)("in %s the withdrawal answer limits them to the four services paid on the site with Mercado Pago", (locale) => {
+    const answer = CATALOGS[locale].Faq.items.withdrawal.answer;
+
+    expect(answer).toContain(String(UNUSED_REMINDER_DAYS));
+    expect(answer).toMatch(REFUND_DAY);
+    expect(answer).toMatch(LIMITS[locale].scope);
+    expect(answer).toMatch(LIMITS[locale].pro);
+  });
+
+  test.each(LOCALES)("in %s no other message promises the 150 days without the same limit", (locale) => {
+    const promising = leavesOf(CATALOGS[locale] as Messages).filter(([, text]) => REFUND_DAY.test(text));
+
+    expect(promising.map(([path]) => path)).toContain("Faq.items.withdrawal.answer");
+    for (const [path, text] of promising) {
+      expect(text, path).toMatch(LIMITS[locale].scope);
+      expect(text, path).toMatch(LIMITS[locale].pro);
+    }
+  });
+});
+
 describe("the new refund policy (unused purchases and absences)", () => {
   const refunds = textOf(REFUNDS.es);
 
