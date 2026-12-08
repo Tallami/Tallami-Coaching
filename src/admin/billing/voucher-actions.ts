@@ -81,9 +81,10 @@ const warn = (message: string): PanelOutcome => ({ tone: "warn", message });
 const refused = (message: string, fieldErrors?: Record<string, string>): PanelOutcome =>
   fieldErrors ? { tone: "error", message, fieldErrors } : { tone: "error", message };
 
-/** El aviso de la facturación apagada, con los nombres (nunca los valores) de lo que falta. */
-export function invoicingOffMessage(missing: readonly string[]): string {
-  return `La facturación automática está apagada: faltan ${missing.join(", ")}.`;
+/** El aviso de la facturación apagada: los nombres (nunca los valores) de lo que falta y, si lo hay, el motivo. */
+export function invoicingOffMessage(setup: { missing: readonly string[]; reason?: string }): string {
+  const missing = setup.missing.length > 0 ? `: faltan ${setup.missing.join(", ")}` : "";
+  return `La facturación automática está apagada${missing}.${setup.reason ? ` ${setup.reason}.` : ""}`;
 }
 
 function plural(count: number, one: string, many: string): string {

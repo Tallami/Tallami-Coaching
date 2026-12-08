@@ -80,6 +80,20 @@ describe("the status of the automatic invoicing", () => {
     expect(markup).toContain("Marcar como facturadas");
   });
 
+  test("off because Mercado Pago has test credentials with ARCA in production: says why, without asking for variables", () => {
+    const reason = "Mercado Pago está con credenciales de prueba: no se emiten facturas reales";
+    const markup = render(emptyView({ status: toStatusView({ on: false, missing: [], reason }) }));
+    const both = render(emptyView({ status: toStatusView({ on: false, missing: ["ARCA_CERT"], reason }) }));
+
+    expect(markup).toContain(">Facturación automática: apagada<");
+    expect(markup).not.toContain("faltan");
+    expect(markup).toContain(`${reason}.`);
+    expect(markup).toContain("credenciales de producción de Mercado Pago");
+    expect(markup).not.toContain("Reintentar pendientes");
+    expect(both).toContain(">Facturación automática: apagada (faltan ARCA_CERT)<");
+    expect(both).toContain(`${reason}.`);
+  });
+
   test("without the invoicing data the screen is the old one: no status, no review, no list of vouchers", () => {
     const markup = render(undefined);
 

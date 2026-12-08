@@ -30,7 +30,7 @@ const FAILED_MESSAGE = "No pudimos completarlo. Probá de nuevo en unos minutos.
 /** Corre `run` con la facturación encendida; si está apagada, dice qué falta. */
 async function withEmitter(run: (db: Db, emitter: Emitter) => Promise<PanelOutcome>): Promise<PanelOutcome> {
   const setup = readInvoicingSetup();
-  if (!setup.on) return { tone: "error", message: invoicingOffMessage(setup.missing) };
+  if (!setup.on) return { tone: "error", message: invoicingOffMessage(setup) };
   try {
     const db = await getDb();
     const emitter = await activeInvoicing(db, { setup });

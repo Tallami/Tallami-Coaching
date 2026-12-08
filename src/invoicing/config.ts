@@ -13,6 +13,12 @@
 //   con `config.certPem` y `config.keyPem`; una copia con `{ ...config }` no los lleva.
 // - `ARCA_ISSUER_*`: los datos del emisor que lleva el PDF de la factura (nombre, domicilio comercial,
 //   ingresos brutos e inicio de actividades en AAAA-MM-DD). No se muestran en ninguna otra parte.
+//
+// Con `ARCA_ENVIRONMENT=produccion` y las credenciales de prueba de Mercado Pago (`MERCADOPAGO_ACCESS_TOKEN` que
+// empieza con `TEST-`), la facturación queda apagada aunque esté todo, con el motivo en `reason`: un pago de
+// prueba nunca saca una factura de verdad. Homologación y `local` no cambian: sus comprobantes no valen ante ARCA.
+// Las credenciales de prueba de las aplicaciones nuevas de Mercado Pago empiezan con `APP_USR`, como las de
+// producción: esas no se pueden distinguir por el token (la guía pide probar Mercado Pago con ARCA en homologación).
 
 import { isPlausibleDay } from "@/admin/dates";
 import { ARCA_ENVIRONMENTS, type ArcaEnvironment } from "./policy";
@@ -39,7 +45,20 @@ export interface InvoicingConfig {
   issuer: IssuerData;
 }
 
-export type InvoicingSetup = { on: true; config: InvoicingConfig } | { on: false; missing: string[] };
+/**
+ * La facturación encendida con su configuración, o apagada: `missing` dice qué variables faltan o no sirven (solo sus
+ * nombres) y `reason`, si está, por qué está apagada aunque no falte nada.
+ */
+export type InvoicingSetup =
+  | { on: true; config: InvoicingConfig }
+  | { on: false; missing: string[]; reason?: string };
+
+/** Por qué la facturación está apagada con las credenciales de prueba de Mercado Pago y ARCA en producción. */
+export const MERCADOPAGO_TEST_CREDENTIALS_REASON =
+  "Mercado Pago está con credenciales de prueba: no se emiten facturas reales";
+
+/** Así empieza el token de las credenciales de prueba de Mercado Pago (las de las aplicaciones de antes). */
+const MERCADOPAGO_TEST_TOKEN_PREFIX = "TEST-";
 
 const CUIT = /^\d{11}$/;
 const POINT_OF_SALE = /^\d{1,4}$/;
@@ -153,6 +172,10 @@ export function readInvoicingSetup(env: NodeJS.ProcessEnv = process.env): Invoic
     grossIncomeId: reader.required("ARCA_ISSUER_GROSS_INCOME"),
     activityStart: reader.checked("ARCA_ISSUER_ACTIVITY_START", REASONS.activityStart, isPlausibleDay),
   };
+  // Un pago de prueba de Mercado Pago nunca saca una factura de verdad (el token nunca sale de acá).
+  const testPayments =
+    environment === "produccion" && Boolean(env.MERCADOPAGO_ACCESS_TOKEN?.trim().startsWith(MERCADOPAGO_TEST_TOKEN_PREFIX));
+  if (testPayments) return { on: false, missing: reader.problems, reason: MERCADOPAGO_TEST_CREDENTIALS_REASON };
   if (reader.problems.length > 0 || !isComplete(values)) return { on: false, missing: reader.problems };
 
   const { cuit, name, address, grossIncomeId, activityStart } = values;

@@ -27,7 +27,8 @@ import {
 
 export type StatusView =
   | { on: true; environment: ArcaEnvironment; environmentLabel: string; pointOfSale: number }
-  | { on: false; missing: string[] };
+  /** Apagada: los nombres de lo que falta y, si lo hay, por qué está apagada aunque no falte nada. */
+  | { on: false; missing: string[]; reason?: string };
 
 export interface PendingVoucherView {
   id: string;
@@ -157,7 +158,11 @@ function daysBetween(from: string, to: string): number {
 }
 
 export function toStatusView(setup: InvoicingSetup): StatusView {
-  if (!setup.on) return { on: false, missing: setup.missing };
+  if (!setup.on) {
+    return setup.reason === undefined
+      ? { on: false, missing: setup.missing }
+      : { on: false, missing: setup.missing, reason: setup.reason };
+  }
   const { environment, pointOfSale } = setup.config;
   return { on: true, environment, environmentLabel: ENVIRONMENT_LABELS[environment], pointOfSale };
 }

@@ -208,6 +208,38 @@ describe("readInvoicingSetup", () => {
   });
 });
 
+describe("Mercado Pago with test credentials", () => {
+  const PRODUCTION = env({ ...FULL_ENV, ARCA_ENVIRONMENT: "produccion" });
+  /** Un token con la forma de las credenciales de prueba viejas de Mercado Pago (`TEST-…`): no es de nadie. */
+  const TEST_TOKEN = "TEST-1111111111111111-120800-0123456789abcdef0123456789abcdef-111111111";
+  const REASON = "Mercado Pago está con credenciales de prueba: no se emiten facturas reales";
+
+  test("with ARCA in produccion invoicing is off, with the reason the status card shows and never the token", () => {
+    const setup = readInvoicingSetup(env({ ...PRODUCTION, MERCADOPAGO_ACCESS_TOKEN: TEST_TOKEN }));
+
+    expect(setup).toEqual({ on: false, missing: [], reason: REASON });
+    expect(JSON.stringify(setup)).not.toContain(TEST_TOKEN);
+    expect(readInvoicingSetup(env({ ...PRODUCTION, MERCADOPAGO_ACCESS_TOKEN: `  ${TEST_TOKEN}  ` }))).toEqual(setup);
+  });
+
+  test("homologación and local are not touched: their vouchers are never real", () => {
+    expect(readInvoicingSetup(env({ ...FULL_ENV, MERCADOPAGO_ACCESS_TOKEN: TEST_TOKEN })).on).toBe(true);
+    expect(readInvoicingSetup(env({ ...LOCAL_ENV, MERCADOPAGO_ACCESS_TOKEN: TEST_TOKEN })).on).toBe(true);
+  });
+
+  test("production credentials, or none, keep it on in produccion", () => {
+    for (const token of ["APP_USR-1111111111111111-120800-0123456789abcdef-111111111", "", undefined]) {
+      expect(readInvoicingSetup(env({ ...PRODUCTION, MERCADOPAGO_ACCESS_TOKEN: token })).on, String(token)).toBe(true);
+    }
+  });
+
+  test("with a variable missing as well, it says both", () => {
+    const setup = readInvoicingSetup(env({ ...PRODUCTION, ARCA_CERT: undefined, MERCADOPAGO_ACCESS_TOKEN: TEST_TOKEN }));
+
+    expect(setup).toEqual({ on: false, missing: ["ARCA_CERT"], reason: REASON });
+  });
+});
+
 describe("issuerFor", () => {
   let db: Db;
 

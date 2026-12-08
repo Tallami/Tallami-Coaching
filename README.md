@@ -563,7 +563,9 @@ En Configuración, la línea de pagos dice «Pagos en la web: listos.» cuando e
 
 ### Probar con usuarios de prueba
 
-Antes de cobrar de verdad, hacé una compra con las credenciales de prueba:
+Antes de cobrar de verdad, hacé una compra con las credenciales de prueba.
+
+**Hacé esta prueba con ARCA en homologación, o antes de cargar las variables de ARCA: nunca con `ARCA_ENVIRONMENT=produccion`.** Con ARCA en producción, la compra de prueba sale con una Factura C de verdad, y pasarla a «Cancelada» (paso 5) emite su Nota de Crédito C, también de verdad. Si el token de prueba empieza con `TEST-` (el de las aplicaciones de Mercado Pago de antes), el sitio lo reconoce y con ARCA en producción no factura nada: en "Facturación", la tarjeta de arriba dice «Mercado Pago está con credenciales de prueba: no se emiten facturas reales». Pero el token de prueba de una aplicación nueva empieza con `APP_USR`, igual que el de producción, y el sitio no los puede distinguir: ahí el orden lo cuidás vos.
 
 1. Cargá el *Access Token* de prueba en `MERCADOPAGO_ACCESS_TOKEN` y volvé a desplegar.
 2. En la aplicación de Mercado Pago, en «Cuentas de prueba», creá una cuenta de prueba de comprador de Argentina ([Cuentas de prueba](https://www.mercadopago.com.ar/developers/es/docs/checkout-pro/additional-content/your-integrations/test/accounts)). Mercado Pago muestra su usuario, su contraseña y el código de verificación que pide al entrar.
@@ -667,7 +669,7 @@ Necesitás tu clave fiscal con **nivel de seguridad 3** (eso lo dice la guía de
    | `CRON_SECRET` | Un texto largo y al azar, para la tarea diaria (ver abajo) |
 
    Con `ARCA_ENVIRONMENT=homologacion` cargá el certificado de prueba; al pasar a `produccion`, el de producción (el de prueba no sirve ahí). Volvé a desplegar. En "Facturación", la tarjeta de arriba dice si la facturación está encendida (en prueba o en producción) o qué falta. Una factura de homologación no vale nada ante ARCA y **no cuenta** en el panel como facturada.
-7. **Pasar a producción.** Cambiá `ARCA_ENVIRONMENT` a `produccion` y cargá el certificado de producción en `ARCA_CERT` (la clave es la misma). Antes de volver a desplegar, mirá el aviso de abajo.
+7. **Pasar a producción.** Cambiá `ARCA_ENVIRONMENT` a `produccion` y cargá el certificado de producción en `ARCA_CERT` (la clave es la misma). Hacelo después de la compra con usuarios de prueba de Mercado Pago (ver "Pagos" → "Probar con usuarios de prueba"): con ARCA en producción, una compra de prueba saca facturas de verdad. Antes de volver a desplegar, mirá el aviso de abajo.
 
 > **Antes de encender la facturación en producción.** (1) **Nunca factures a mano con ese punto de venta**: el sitio numera las facturas de corrido, y una factura hecha a mano en el medio rompe el orden. Para lo que hagas a mano usá otro punto de venta. (2) La tarea diaria revisa las ventas de Mercado Pago de los **últimos 10 días** que no tienen factura y las factura. Si esas ventas ya las facturaste a mano en ARCA, marcalas antes en el panel (ver "Marcar facturas", en "Panel de admin"): si no, el repaso las factura de nuevo.
 

@@ -10,10 +10,33 @@ interface InvoicingStatusProps {
   pendingCount: number;
 }
 
+type OffStatus = Extract<StatusView, { on: false }>;
+
+function offTitle({ missing }: OffStatus): string {
+  return missing.length > 0
+    ? `Facturación automática: apagada (faltan ${missing.join(", ")})`
+    : "Facturación automática: apagada";
+}
+
+/** Por qué está apagada (si hay un motivo además de lo que falta), qué pasa con las ventas y qué la vuelve a encender. */
+function offDescription({ missing, reason }: OffStatus): string {
+  const needed = [
+    ...(missing.length > 0 ? ["las variables que faltan"] : []),
+    ...(reason ? ["las credenciales de producción de Mercado Pago"] : []),
+  ];
+  return [
+    reason ? `${reason}.` : "",
+    "Las ventas se cobran igual y quedan por facturar a mano.",
+    needed.length > 0 ? `Cuando carguen ${needed.join(" y ")}, la facturación vuelve a encenderse sola.` : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+}
+
 /**
  * Lo primero de Facturación: si la factura automática está encendida (y en qué ambiente de ARCA, con qué punto de
- * venta) o apagada y qué variables faltan, solo sus nombres, nunca sus valores. No muestra el CUIT ni los datos del
- * emisor: esos van solo en el PDF.
+ * venta) o apagada, qué variables faltan (solo sus nombres, nunca sus valores) y, si lo hay, el motivo. No muestra
+ * el CUIT ni los datos del emisor: esos van solo en el PDF.
  */
 export function InvoicingStatus({ status, pendingCount }: InvoicingStatusProps) {
   const isOn = status.on;
@@ -36,7 +59,7 @@ export function InvoicingStatus({ status, pendingCount }: InvoicingStatusProps) 
               >
                 {status.on
                   ? `Facturación automática: encendida (${status.environmentLabel}, punto de venta ${status.pointOfSale})`
-                  : `Facturación automática: apagada (faltan ${status.missing.join(", ")})`}
+                  : offTitle(status)}
               </h2>
               {status.on && status.environment !== "produccion" ? <Badge variant="warn">Prueba</Badge> : null}
             </div>
@@ -45,7 +68,7 @@ export function InvoicingStatus({ status, pendingCount }: InvoicingStatusProps) 
                 ? status.environment === "produccion"
                   ? "Cada venta cobrada por Mercado Pago sale con su Factura C, y cada devolución total con su nota de crédito. Los PDF los ves abajo; el alumno solo ve el que le compartís."
                   : "Estás en un ambiente de prueba: los comprobantes de acá no valen ante ARCA y no marcan las ventas como facturadas en producción."
-                : "Las ventas se cobran igual y quedan por facturar a mano. Cuando carguen las variables que faltan, la facturación vuelve a encenderse sola."}
+                : offDescription(status)}
             </p>
           </div>
           {status.on ? (
