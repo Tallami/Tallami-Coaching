@@ -8,7 +8,8 @@
 //   "0") con condición de IVA 5, importe en pesos. La librería no deja pasar el número: le pide a ARCA el
 //   último autorizado + 1 justo antes de emitir. Como las emisiones van de a una (el turno de
 //   `issuance.ts`) y nadie más emite en este punto de venta, es el número esperado; si ARCA autorizara
-//   otro, se devuelve el que autorizó, que es el comprobante que existe.
+//   otro, se devuelve el que autorizó, que es el comprobante que existe. Lo que reciben esos dos métodos lo
+//   arman `invoiceCParams` y `creditNoteCParams`, que usa también `npm run arca:probar` (la misma forma).
 // - `getNextInvoiceNumber` (FECompUltimoAutorizado + 1) para `lastNumber`. Es el método con el que la
 //   librería numera por dentro: en sus tipos figura como `private`, pero en JavaScript es un método común.
 //   Un test sobre la librería de verdad falla si una versión nueva lo saca.
@@ -102,6 +103,51 @@ function arcaFailure(error: unknown): ArcaFailure | null {
   return error instanceof Error && error.name.startsWith("Arca") ? (error as ArcaFailure) : null;
 }
 
+/** Un pedido como lo recibe la librería: sin el número, que ella le pide a ARCA justo antes de emitir. */
+export type ArcaVoucherRequest = Omit<VoucherRequest, "number">;
+
+/** Lo común de una Factura C y una Nota de Crédito C: Consumidor Final, concepto Servicios y sus fechas (AAAAMMDD). */
+function commonParams(request: ArcaVoucherRequest) {
+  return {
+    buyer: FINAL_CONSUMER,
+    concept: SERVICES_CONCEPT,
+    date: toArcaDay(request.date),
+    serviceDates: {
+      startDate: toArcaDay(request.serviceFrom),
+      endDate: toArcaDay(request.serviceTo),
+      dueDate: toArcaDay(request.paymentDue),
+    },
+  };
+}
+
+/** Lo que recibe `issueInvoiceC` para una Factura C: el total en pesos. Lo usan el emisor y `npm run arca:probar`. */
+export function invoiceCParams(request: ArcaVoucherRequest) {
+  return { total: pesos(request.amountArsMinor), ...commonParams(request) };
+}
+
+/**
+ * Lo que recibe `issueCreditNoteC` para una Nota de Crédito C: un ítem por el total (a ARCA no le llega) y su Factura
+ * C asociada, del punto de venta `pointOfSale`, con su número y su fecha, sin CUIT. Lo usan el emisor y
+ * `npm run arca:probar`, que así prueba en homologación la misma forma que manda el sitio.
+ */
+export function creditNoteCParams(request: ArcaVoucherRequest, pointOfSale: number) {
+  if (!request.associated) {
+    throw new IssuerRejectedError([], "Una nota de crédito necesita su factura asociada.");
+  }
+  return {
+    items: [{ description: CREDIT_NOTE_ITEM, quantity: 1, unitPrice: pesos(request.amountArsMinor) }],
+    associatedInvoices: [
+      {
+        type: VOUCHER_TYPE_CODES.invoice,
+        pointOfSale,
+        invoiceNumber: request.associated.number,
+        date: toArcaDay(request.associated.date),
+      },
+    ],
+    ...commonParams(request),
+  };
+}
+
 /** Los motivos de un rechazo (`Resultado = 'R'`): las observaciones de ARCA, con su código si lo tienen. */
 function rejectionReasons(failure: ArcaFailure): ArcaReason[] {
   const { observationDetails, observations } = failure;
@@ -165,25 +211,10 @@ export class ArcaIssuer implements VoucherIssuer {
   async authorize(request: VoucherRequest): Promise<AuthorizedVoucher> {
     try {
       const wsfe = await this.service();
-      const common = {
-        buyer: FINAL_CONSUMER,
-        concept: SERVICES_CONCEPT,
-        date: toArcaDay(request.date),
-        serviceDates: {
-          startDate: toArcaDay(request.serviceFrom),
-          endDate: toArcaDay(request.serviceTo),
-          dueDate: toArcaDay(request.paymentDue),
-        },
-      };
-      const total = pesos(request.amountArsMinor);
       const response =
         request.kind === "invoice"
-          ? await wsfe.issueInvoiceC({ total, ...common })
-          : await wsfe.issueCreditNoteC({
-              items: [{ description: CREDIT_NOTE_ITEM, quantity: 1, unitPrice: total }],
-              associatedInvoices: [this.associatedInvoice(request)],
-              ...common,
-            });
+          ? await wsfe.issueInvoiceC(invoiceCParams(request))
+          : await wsfe.issueCreditNoteC(creditNoteCParams(request, this.config.pointOfSale));
       return authorizedFrom(response);
     } catch (error) {
       throw this.translate(error);
@@ -217,18 +248,6 @@ export class ArcaIssuer implements VoucherIssuer {
     });
     this.ticket = await this.wsaa.login();
     return new WsfeService({ environment: this.environment, cuit, ticket: this.ticket, pointOfSale });
-  }
-
-  private associatedInvoice(request: VoucherRequest) {
-    if (!request.associated) {
-      throw new IssuerRejectedError([], "Una nota de crédito necesita su factura asociada.");
-    }
-    return {
-      type: VOUCHER_TYPE_CODES.invoice,
-      pointOfSale: this.config.pointOfSale,
-      invoiceNumber: request.associated.number,
-      date: toArcaDay(request.associated.date),
-    };
   }
 
   /** Los textos que nunca pueden salir de acá. */

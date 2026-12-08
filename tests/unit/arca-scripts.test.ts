@@ -4,9 +4,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import forge from "node-forge";
-import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { creditNoteCParams, invoiceCParams } from "@/invoicing/arca-issuer";
 import { buildCertificateRequest, parseRequestArgs, writeRequestFiles } from "../../scripts/arca-pedido";
-import { readProbeSetup } from "../../scripts/arca-probar";
+import { describeProbe, issueTestVouchers, readProbeSetup, type ProbeWsfe } from "../../scripts/arca-probar";
 
 const TSX = fileURLToPath(new URL("../../node_modules/tsx/dist/cli.mjs", import.meta.url));
 const PEDIDO = fileURLToPath(new URL("../../scripts/arca-pedido.ts", import.meta.url));
@@ -117,6 +118,91 @@ describe("readProbeSetup", () => {
     const env = { ...ready, ARCA_CERT: "-----BEGIN CERTIFICATE-----\\nx\\n-----END CERTIFICATE-----" };
     const result = readProbeSetup(env, files);
     expect(result.ok && result.certPem).toContain("\nx\n");
+  });
+});
+
+describe("the test vouchers of arca:probar (no network: a fake wsfe)", () => {
+  const TODAY = "2026-12-08";
+  const POINT_OF_SALE = 3;
+  /** Lo que nunca puede salir en un mensaje: la clave, el token y la firma. */
+  const SECRETS = ["-----BEGIN PRIVATE KEY-----\nY2xhdmUtc2VjcmV0YQ==\n-----END PRIVATE KEY-----", "token-de-acceso-secreto", "firma-secreta-de-arca"];
+  const INVOICE_CAE = "75157990000046";
+  const NOTE_CAE = "75158000000001";
+
+  function fakeWsfe(overrides: Partial<Record<keyof ProbeWsfe, () => Promise<unknown>>> = {}) {
+    return {
+      issueInvoiceC: vi.fn(overrides.issueInvoiceC ?? (async () => ({ cae: INVOICE_CAE, invoiceNumber: 46, result: "A" }))),
+      issueCreditNoteC: vi.fn(overrides.issueCreditNoteC ?? (async () => ({ cae: NOTE_CAE, invoiceNumber: 1, result: "A" }))),
+    };
+  }
+
+  /** Un error de la librería con secretos adentro, como los que puede traer un rechazo. */
+  function leakyError(): Error {
+    return new Error(`Rechazo de ARCA con ${SECRETS[1]}, ${SECRETS[2]} y ${SECRETS[0]}`);
+  }
+
+  test("after the test Factura C it issues a Nota de Crédito C associated to it, for the same $1, with the site's own request", async () => {
+    const wsfe = fakeWsfe();
+
+    const result = await issueTestVouchers(wsfe as unknown as ProbeWsfe, POINT_OF_SALE, TODAY, SECRETS);
+
+    const invoice = { kind: "invoice" as const, date: TODAY, amountArsMinor: 100, serviceFrom: TODAY, serviceTo: TODAY, paymentDue: TODAY };
+    expect(wsfe.issueInvoiceC).toHaveBeenCalledExactlyOnceWith(invoiceCParams(invoice));
+    expect(wsfe.issueCreditNoteC).toHaveBeenCalledExactlyOnceWith(
+      creditNoteCParams({ ...invoice, kind: "credit_note", associated: { kind: "invoice", number: 46, date: TODAY } }, POINT_OF_SALE),
+    );
+    // La forma que usa el sitio para sus notas de crédito: concepto Servicios con el período de la factura, el
+    // vencimiento del pago y la factura asociada sin CUIT.
+    expect(wsfe.issueCreditNoteC.mock.calls[0]).toEqual([
+      {
+        items: [{ description: expect.any(String), quantity: 1, unitPrice: 1 }],
+        associatedInvoices: [{ type: 11, pointOfSale: POINT_OF_SALE, invoiceNumber: 46, date: "20261208" }],
+        buyer: { docType: 99, docNumber: "0", vatCondition: 5 },
+        concept: 2,
+        date: "20261208",
+        serviceDates: { startDate: "20261208", endDate: "20261208", dueDate: "20261208" },
+      },
+    ]);
+    expect(wsfe.issueInvoiceC.mock.invocationCallOrder[0]).toBeLessThan(wsfe.issueCreditNoteC.mock.invocationCallOrder[0]);
+    expect(result).toEqual({
+      invoice: { cae: INVOICE_CAE, number: 46, date: TODAY },
+      creditNote: { cae: NOTE_CAE, number: 1, date: TODAY },
+    });
+  });
+
+  test("prints the CAE, the number and the date of the invoice and of the credit note", () => {
+    const text = describeProbe({
+      invoice: { cae: INVOICE_CAE, number: 46, date: TODAY },
+      creditNote: { cae: NOTE_CAE, number: 1, date: TODAY },
+    });
+
+    for (const expected of ["Factura C", "Nota de Crédito C", INVOICE_CAE, NOTE_CAE, "46", TODAY]) expect(text).toContain(expected);
+    expect(text).toMatch(/Número:\s+1\b/);
+  });
+
+  test("if the invoice is refused no credit note is asked for, and the message names the class and carries no secret", async () => {
+    const wsfe = fakeWsfe({ issueInvoiceC: async () => Promise.reject(leakyError()) });
+
+    const failure = await issueTestVouchers(wsfe as unknown as ProbeWsfe, POINT_OF_SALE, TODAY, SECRETS).catch((error: unknown) => error);
+
+    expect(failure).toBeInstanceOf(Error);
+    const message = (failure as Error).message;
+    expect(message).toMatch(/^ARCA no autorizó la factura de prueba \(Error\)/);
+    for (const secret of [...SECRETS, "Y2xhdmUtc2VjcmV0YQ=="]) expect(message).not.toContain(secret);
+    expect(wsfe.issueCreditNoteC).not.toHaveBeenCalled();
+  });
+
+  test("if the credit note is refused it says the invoice did go out, with its CAE and number, and carries no secret", async () => {
+    const wsfe = fakeWsfe({ issueCreditNoteC: async () => Promise.reject(leakyError()) });
+
+    const failure = await issueTestVouchers(wsfe as unknown as ProbeWsfe, POINT_OF_SALE, TODAY, SECRETS).catch((error: unknown) => error);
+
+    const message = (failure as Error).message;
+    expect(message).toContain("Factura C");
+    expect(message).toContain(INVOICE_CAE);
+    expect(message).toContain("número 46");
+    expect(message).toContain("Nota de Crédito C");
+    for (const secret of [...SECRETS, "Y2xhdmUtc2VjcmV0YQ=="]) expect(message).not.toContain(secret);
   });
 });
 

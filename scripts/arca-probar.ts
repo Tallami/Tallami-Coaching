@@ -1,5 +1,7 @@
-// Prueba en homologación (el ARCA de mentira) que el certificado, el punto de venta y la autorización de
-// wsfe están bien: inicia sesión y emite UNA Factura C de prueba por $1. Imprime solo el CAE, el número y la fecha.
+// Prueba en homologación (el ARCA de mentira) que el certificado, el punto de venta y la autorización de wsfe
+// están bien: inicia sesión, emite UNA Factura C de prueba por $1 y, asociada a ella, UNA Nota de Crédito C por el
+// mismo $1, armadas igual que las del sitio (`invoiceCParams` y `creditNoteCParams` de `src/invoicing/arca-issuer.ts`).
+// Imprime solo el CAE, el número y la fecha de cada una.
 //
 //   $env:ARCA_ENVIRONMENT="homologacion"; $env:ARCA_CUIT="..."; $env:ARCA_POINT_OF_SALE="..."; npm run arca:probar
 //
@@ -10,22 +12,18 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { WsaaService, WsfeService, type LoginTicket, type TaxIdType, type TokenStorage } from "arca-sdk";
+import { WsaaService, WsfeService, type CAEResponse, type LoginTicket, type TokenStorage } from "arca-sdk";
 import { todayInArgentina } from "../src/admin/dates";
+import { creditNoteCParams, invoiceCParams, type ArcaVoucherRequest } from "../src/invoicing/arca-issuer";
 import { cleanErrorText } from "../src/invoicing/errors";
-import {
-  ARCA_SERVICE,
-  FINAL_CONSUMER_DOC_NUMBER,
-  FINAL_CONSUMER_DOC_TYPE,
-  FINAL_CONSUMER_VAT_CONDITION,
-  SERVICES_CONCEPT,
-} from "../src/invoicing/policy";
+import { ARCA_SERVICE } from "../src/invoicing/policy";
 
 const FOLDER = ".arca";
 const CERT_FILE = join(FOLDER, "certificado.crt");
 const KEY_FILE = join(FOLDER, "clave-privada.key");
 const TICKET_FILE = join(FOLDER, "ticket-homologacion.json");
-const TEST_AMOUNT_PESOS = 1;
+/** $1, en centavos: lo que vale la factura de prueba y lo que anula su nota de crédito. */
+const TEST_AMOUNT_ARS_MINOR = 100;
 const CUIT_SHAPE = /^\d{11}$/;
 const CERTIFICATE_PEM = /-----BEGIN CERTIFICATE-----[\s\S]+-----END CERTIFICATE-----/;
 const PRIVATE_KEY_PEM = /-----BEGIN (RSA )?PRIVATE KEY-----[\s\S]+-----END (RSA )?PRIVATE KEY-----/;
@@ -41,6 +39,25 @@ export interface ProbeFiles {
 export type ProbeSetup =
   | { ok: true; cuit: string; pointOfSale: number; certPem: string; keyPem: string }
   | { ok: false; message: string };
+
+/** Lo que la prueba usa del servicio de facturación de arca-sdk: emitir una Factura C y una Nota de Crédito C. */
+export interface ProbeWsfe {
+  issueInvoiceC(params: ReturnType<typeof invoiceCParams>): Promise<CAEResponse>;
+  issueCreditNoteC(params: ReturnType<typeof creditNoteCParams>): Promise<CAEResponse>;
+}
+
+/** Un comprobante de prueba autorizado: lo único que la prueba muestra de él. */
+export interface ProbeVoucher {
+  cae: string;
+  number: number;
+  /** La fecha del comprobante, "AAAA-MM-DD". */
+  date: string;
+}
+
+export interface ProbeResult {
+  invoice: ProbeVoucher;
+  creditNote: ProbeVoucher;
+}
 
 /** Lo que hace falta para probar, o por qué no se puede. Solo nombres de variables, nunca valores. */
 export function readProbeSetup(env: Record<string, string | undefined>, files: ProbeFiles): ProbeSetup {
@@ -92,7 +109,82 @@ const ticketFile: TokenStorage = {
   },
 };
 
-async function issueTestInvoice(setup: Extract<ProbeSetup, { ok: true }>): Promise<void> {
+/** Un error de la librería como texto que se puede mostrar: su clase y su mensaje sin los secretos. */
+function safeDetail(error: unknown, secrets: readonly string[]): string {
+  const name = error instanceof Error ? error.name : "Error";
+  const message = error instanceof Error ? cleanErrorText(error.message, secrets) : "";
+  return `(${name})${message ? `: ${message}` : "."}`;
+}
+
+/** Lo que autorizó ARCA, con la fecha que se le pidió. */
+function authorized(response: CAEResponse, date: string): ProbeVoucher {
+  return { cae: String(response.cae), number: Number(response.invoiceNumber), date };
+}
+
+/**
+ * Emite en homologación la Factura C de prueba por $1 y después, asociada a ella, la Nota de Crédito C que la anula
+ * entera, con los pedidos que arma el sitio: concepto Servicios con el período de la factura, el vencimiento del
+ * pago y la factura asociada sin CUIT. Si la factura no sale no se pide la nota; si la nota no sale, el error dice
+ * que la factura sí salió. Ningún mensaje lleva `secrets` (la clave, el certificado, el token, la firma).
+ */
+export async function issueTestVouchers(
+  wsfe: ProbeWsfe,
+  pointOfSale: number,
+  today: string,
+  secrets: readonly string[],
+): Promise<ProbeResult> {
+  const invoiceRequest: ArcaVoucherRequest = {
+    kind: "invoice",
+    date: today,
+    amountArsMinor: TEST_AMOUNT_ARS_MINOR,
+    serviceFrom: today,
+    serviceTo: today,
+    paymentDue: today,
+  };
+  let invoice: ProbeVoucher;
+  try {
+    invoice = authorized(await wsfe.issueInvoiceC(invoiceCParams(invoiceRequest)), today);
+  } catch (error) {
+    // Nunca el error crudo: puede traer el token, la firma o el certificado.
+    throw new SafeError(`ARCA no autorizó la factura de prueba ${safeDetail(error, secrets)}`);
+  }
+  const creditRequest: ArcaVoucherRequest = {
+    ...invoiceRequest,
+    kind: "credit_note",
+    associated: { kind: "invoice", number: invoice.number, date: invoice.date },
+  };
+  try {
+    return { invoice, creditNote: authorized(await wsfe.issueCreditNoteC(creditNoteCParams(creditRequest, pointOfSale)), today) };
+  } catch (error) {
+    throw new SafeError(
+      `ARCA autorizó la Factura C de prueba (CAE ${invoice.cae}, número ${invoice.number}), pero no la Nota de Crédito C que la anula ${safeDetail(error, secrets)} Las devoluciones del sitio usan esta misma nota de crédito: revisá el motivo antes de pasar a producción.`,
+    );
+  }
+}
+
+function voucherLines(title: string, voucher: ProbeVoucher): string[] {
+  return [`  ${title}`, `    CAE:    ${voucher.cae}`, `    Número: ${voucher.number}`, `    Fecha:  ${voucher.date}`];
+}
+
+/** Lo que la prueba imprime cuando sale todo: el CAE, el número y la fecha de cada comprobante. */
+export function describeProbe(result: ProbeResult): string {
+  return [
+    "",
+    "Listo: ARCA de prueba autorizó una Factura C de $1 y la Nota de Crédito C de $1 que la anula.",
+    ...voucherLines("Factura C", result.invoice),
+    ...voucherLines("Nota de Crédito C (asociada a esa factura)", result.creditNote),
+    "",
+    "Si ves esto, el certificado, el punto de venta, la autorización de wsfe y las notas de crédito del sitio están bien.",
+    "",
+  ].join("\n");
+}
+
+async function main(): Promise<void> {
+  const setup = readProbeSetup(process.env, {
+    cert: readIfExists(CERT_FILE),
+    key: readIfExists(KEY_FILE),
+  });
+  if (!setup.ok) throw new SafeError(setup.message);
   const { cuit, pointOfSale, certPem, keyPem } = setup;
   const wsaa = new WsaaService({
     environment: "homologacion",
@@ -104,47 +196,8 @@ async function issueTestInvoice(setup: Extract<ProbeSetup, { ok: true }>): Promi
   });
   const ticket = await wsaa.login();
   const wsfe = new WsfeService({ environment: "homologacion", cuit, ticket, pointOfSale });
-  const today = todayInArgentina().replaceAll("-", "");
-  try {
-    const response = await wsfe.issueInvoiceC({
-      total: TEST_AMOUNT_PESOS,
-      buyer: {
-        docType: FINAL_CONSUMER_DOC_TYPE as TaxIdType,
-        docNumber: FINAL_CONSUMER_DOC_NUMBER,
-        vatCondition: FINAL_CONSUMER_VAT_CONDITION,
-      },
-      concept: SERVICES_CONCEPT,
-      date: today,
-      serviceDates: { startDate: today, endDate: today, dueDate: today },
-    });
-    process.stdout.write(
-      [
-        "",
-        "Listo: ARCA de prueba autorizó una Factura C de $1.",
-        `  CAE:    ${response.cae}`,
-        `  Número: ${response.invoiceNumber}`,
-        `  Fecha:  ${todayInArgentina()}`,
-        "",
-        "Si ves esto, el certificado, el punto de venta y la autorización de wsfe están bien.",
-        "",
-      ].join("\n"),
-    );
-  } catch (error) {
-    // Nunca el error crudo: puede traer el token, la firma o el certificado.
-    const secrets = [certPem, keyPem, ticket.token, ticket.sign];
-    const name = error instanceof Error ? error.name : "Error";
-    const message = error instanceof Error ? cleanErrorText(error.message, secrets) : "";
-    throw new SafeError(`ARCA no autorizó la factura de prueba (${name})${message ? `: ${message}` : "."}`);
-  }
-}
-
-async function main(): Promise<void> {
-  const setup = readProbeSetup(process.env, {
-    cert: readIfExists(CERT_FILE),
-    key: readIfExists(KEY_FILE),
-  });
-  if (!setup.ok) throw new SafeError(setup.message);
-  await issueTestInvoice(setup);
+  const result = await issueTestVouchers(wsfe, pointOfSale, todayInArgentina(), [certPem, keyPem, ticket.token, ticket.sign]);
+  process.stdout.write(describeProbe(result));
 }
 
 const isEntryPoint = process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href;
