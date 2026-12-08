@@ -78,6 +78,9 @@ test.describe("billing with the demo data", () => {
     const status = page.getByTestId("invoicing-status");
     await expect(status.getByRole("heading", { level: 2 })).toHaveText(/^Facturación automática: apagada \(faltan ARCA_ENVIRONMENT, /);
     await expect(status.getByRole("button", { name: "Reintentar pendientes" })).toHaveCount(0);
+    // Este servidor tampoco tiene CRON_SECRET: la tarjeta dice que la tarea diaria no corre y qué deja de pasar.
+    await expect(status).toContainText("Tarea diaria: falta CRON_SECRET.");
+    await expect(status).toContainText("Los reintentos siguen con cada pago y desde este panel.");
     // La lista de lo que falta facturar es la de siempre, adentro de "Para revisar", sin botones de emisión.
     const review = page.getByTestId("review");
     await expect(review.getByRole("heading", { name: "Para revisar", level: 2 })).toBeVisible();

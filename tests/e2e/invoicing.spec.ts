@@ -440,6 +440,9 @@ test("the top of Facturación says the automatic invoicing is on, where and with
     ).toBeVisible();
     await expect(status.getByText("Prueba", { exact: true })).toBeVisible();
     await expect(status.getByRole("button", { name: "Reintentar pendientes" })).toBeEnabled();
+    // Este servidor tiene CRON_SECRET: no hay aviso de la tarea diaria, y el secreto no aparece nunca.
+    await expect(status).not.toContainText("CRON_SECRET");
+    await expect(panel.page.locator("main")).not.toContainText(CRON_TEST_SECRET);
     const page = await panel.page.locator("main").innerText();
     for (const secret of [ARCA_TEST_CUIT, "Emisor de Prueba de los e2e", "Calle de Prueba 123"]) {
       expect(page).not.toContain(secret);

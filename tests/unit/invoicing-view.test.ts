@@ -34,7 +34,7 @@ const LOCAL = toStatusView({ on: true, config: { ...TEST_PRODUCTION_CONFIG, envi
 const OFF = toStatusView({ on: false, missing: ["ARCA_CUIT", "ARCA_CERT (un certificado PEM)"] });
 
 function emptyView(overrides: Partial<InvoicingViewData> = {}): InvoicingViewData {
-  return { status: ON, pending: [], creditsDue: [], unused: [], issued: [], issuableCount: 0, ...overrides };
+  return { status: ON, pending: [], creditsDue: [], unused: [], issued: [], issuableCount: 0, dailyTask: true, ...overrides };
 }
 
 function render(invoicing: InvoicingViewData | undefined, rows = [saleRow()]): string {
@@ -92,6 +92,18 @@ describe("the status of the automatic invoicing", () => {
     expect(markup).not.toContain("Reintentar pendientes");
     expect(both).toContain(">Facturación automática: apagada (faltan ARCA_CERT)<");
     expect(both).toContain(`${reason}.`);
+  });
+
+  test("without CRON_SECRET it says the daily task is off, what that stops and what still runs, by its name only", () => {
+    for (const status of [ON, OFF]) {
+      const markup = render(emptyView({ status, dailyTask: false }));
+
+      expect(markup).toContain("Tarea diaria: falta CRON_SECRET.");
+      expect(markup).toContain("los avisos de las compras con 120 días sin usar");
+      expect(markup).toContain("el repaso de cada día");
+      expect(markup).toContain("Los reintentos siguen con cada pago y desde este panel.");
+    }
+    expect(render(emptyView({ dailyTask: true }))).not.toContain("CRON_SECRET");
   });
 
   test("without the invoicing data the screen is the old one: no status, no review, no list of vouchers", () => {
@@ -443,6 +455,24 @@ describe("loadInvoicingView", () => {
     expect(view.creditsDue).toEqual([]);
     expect(view.issuableCount).toBe(0);
     expect(view.unused).toMatchObject([{ saleId, student: "Fer Sin Usar", amount: "$ 180.000,00", days: 160 }]);
+  });
+
+  test("says whether the daily task has its CRON_SECRET, and never carries the secret", async () => {
+    const db = await createTestDb();
+    const secret = "secreto-de-la-tarea-diaria-que-no-se-muestra";
+    const now = new Date("2027-05-10T15:00:00.000-03:00");
+    // El `ProcessEnv` de Next pide `NODE_ENV`, que acá no importa.
+    const load = (env: Record<string, string>) =>
+      loadInvoicingView(db, { on: true, config: TEST_PRODUCTION_CONFIG }, now, env as NodeJS.ProcessEnv);
+
+    const configured = await load({ CRON_SECRET: secret });
+
+    expect(configured.dailyTask).toBe(true);
+    expect(JSON.stringify(configured)).not.toContain(secret);
+    const unset: Array<Record<string, string>> = [{}, { CRON_SECRET: "" }, { CRON_SECRET: "   " }];
+    for (const env of unset) {
+      expect((await load(env)).dailyTask, JSON.stringify(env)).toBe(false);
+    }
   });
 });
 

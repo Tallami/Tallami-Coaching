@@ -126,9 +126,22 @@ function isFromTheCron(authorization: string | null, secret: string): boolean {
   return timingSafeEqual(digest(authorization ?? ""), digest(`Bearer ${secret}`));
 }
 
+/** El secreto del cron, sin los espacios de los costados, o `undefined` si falta. No sale de este módulo. */
+function cronSecret(env: NodeJS.ProcessEnv): string | undefined {
+  return env.CRON_SECRET?.trim() || undefined;
+}
+
+/**
+ * ¿Tiene la tarea diaria su `CRON_SECRET`? Sin él la ruta no corre para nadie: el panel lo avisa. Solo dice sí o no,
+ * nunca el secreto.
+ */
+export function isDailyTaskConfigured(env: NodeJS.ProcessEnv = process.env): boolean {
+  return cronSecret(env) !== undefined;
+}
+
 /** Atiende el pedido del cron. */
 export async function handleDailyRequest(request: Request, deps: DailyRequestDeps): Promise<Response> {
-  const secret = process.env.CRON_SECRET?.trim();
+  const secret = cronSecret(process.env);
   if (!secret) return failure(503, "not_configured");
   if (!isFromTheCron(request.headers.get("authorization"), secret)) return failure(401, "unauthorized");
 

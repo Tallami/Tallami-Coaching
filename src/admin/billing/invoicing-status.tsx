@@ -8,6 +8,19 @@ interface InvoicingStatusProps {
   status: StatusView;
   /** Cuántos comprobantes esperan a ARCA: lo que "Reintentar pendientes" intenta. */
   pendingCount: number;
+  /** La tarea diaria tiene su `CRON_SECRET`; si no, la tarjeta lo avisa. */
+  dailyTask: boolean;
+}
+
+/** Sin `CRON_SECRET` la tarea diaria no corre: qué deja de pasar y qué sigue igual. Solo el nombre del secreto. */
+function DailyTaskOff() {
+  return (
+    <p className="mt-3 max-w-prose text-[0.9375rem]" data-testid="daily-task-off">
+      <strong>Tarea diaria: falta CRON_SECRET.</strong> Sin ella no salen los avisos de las compras con 120 días sin
+      usar, ni el repaso de cada día (el reintento de los comprobantes pendientes y la factura de las ventas de la web que
+      quedaron sin la suya). Los reintentos siguen con cada pago y desde este panel.
+    </p>
+  );
 }
 
 type OffStatus = Extract<StatusView, { on: false }>;
@@ -35,10 +48,10 @@ function offDescription({ missing, reason }: OffStatus): string {
 
 /**
  * Lo primero de Facturación: si la factura automática está encendida (y en qué ambiente de ARCA, con qué punto de
- * venta) o apagada, qué variables faltan (solo sus nombres, nunca sus valores) y, si lo hay, el motivo. No muestra
- * el CUIT ni los datos del emisor: esos van solo en el PDF.
+ * venta) o apagada, qué variables faltan (solo sus nombres, nunca sus valores) y, si lo hay, el motivo; y si a la
+ * tarea diaria le falta su secreto. No muestra el CUIT ni los datos del emisor: esos van solo en el PDF.
  */
-export function InvoicingStatus({ status, pendingCount }: InvoicingStatusProps) {
+export function InvoicingStatus({ status, pendingCount, dailyTask }: InvoicingStatusProps) {
   const isOn = status.on;
   return (
     <section
@@ -70,6 +83,7 @@ export function InvoicingStatus({ status, pendingCount }: InvoicingStatusProps) 
                   : "Estás en un ambiente de prueba: los comprobantes de acá no valen ante ARCA y no marcan las ventas como facturadas en producción."
                 : offDescription(status)}
             </p>
+            {dailyTask ? null : <DailyTaskOff />}
           </div>
           {status.on ? (
             <div className="flex flex-col items-start gap-1">

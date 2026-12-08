@@ -8,6 +8,7 @@ import { ITEM_LABELS } from "@/admin/catalog";
 import { formatDay, todayInArgentina } from "@/admin/dates";
 import type { Db } from "@/db/client";
 import type { InvoicingSetup } from "@/invoicing/config";
+import { isDailyTaskConfigured } from "@/invoicing/daily";
 import { cleanErrorText, cuitForms } from "@/invoicing/errors";
 import type { ArcaEnvironment } from "@/invoicing/policy";
 import { listUnusedPurchases, UNUSED_REFUND_DAYS } from "@/invoicing/unused";
@@ -131,6 +132,8 @@ export interface InvoicingViewData {
   issued: IssuedVoucherView[];
   /** Cuántas ventas puede facturar "Emitir todas" (de a tandas). */
   issuableCount: number;
+  /** La tarea diaria tiene su `CRON_SECRET`: si no, la tarjeta del estado lo avisa (solo el nombre, nunca el valor). */
+  dailyTask: boolean;
 }
 
 const ENVIRONMENT_LABELS: Record<ArcaEnvironment, string> = {
@@ -167,8 +170,16 @@ export function toStatusView(setup: InvoicingSetup): StatusView {
   return { on: true, environment, environmentLabel: ENVIRONMENT_LABELS[environment], pointOfSale };
 }
 
-/** Lee de la base todo lo de comprobantes que muestra la pantalla de Facturación. */
-export async function loadInvoicingView(db: Db, setup: InvoicingSetup, now: Date): Promise<InvoicingViewData> {
+/**
+ * Lee de la base todo lo de comprobantes que muestra la pantalla de Facturación, y del entorno (`env`) si la tarea
+ * diaria tiene su secreto.
+ */
+export async function loadInvoicingView(
+  db: Db,
+  setup: InvoicingSetup,
+  now: Date,
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<InvoicingViewData> {
   const today = todayInArgentina(now);
   const config = setup.on ? setup.config : null;
   const [pending, creditsDue, unused, issued, issuable] = await Promise.all([
@@ -226,6 +237,7 @@ export async function loadInvoicingView(db: Db, setup: InvoicingSetup, now: Date
       shared: row.sharedAt !== null,
     })),
     issuableCount: issuable.total,
+    dailyTask: isDailyTaskConfigured(env),
   };
 }
 

@@ -40,7 +40,9 @@ interface BillingViewProps {
  * apila en ese orden.
  */
 export function BillingView({ data, invoiceAction, savedNotice, invoicing }: BillingViewProps) {
-  const status = invoicing ? <InvoicingStatus status={invoicing.status} pendingCount={invoicing.pending.length} /> : null;
+  const status = invoicing ? (
+    <InvoicingStatus status={invoicing.status} pendingCount={invoicing.pending.length} dailyTask={invoicing.dailyTask} />
+  ) : null;
 
   const empty = (
     <EmptyState
