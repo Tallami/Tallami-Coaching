@@ -12,7 +12,9 @@
 // El orden importa por las fechas: ARCA no acepta un comprobante con fecha anterior a la del último de su tipo, y
 // uno fuera de término sale con la de hoy. Por eso antes de emitir algo se reintentan los pendientes (los más
 // viejos primero, como hace el aviso de pago) y un lote emite primero las ventas en término, de la más vieja a la
-// más nueva, y al final las demás.
+// más nueva, y al final las demás. "Emitir factura C" de una fila emite solo esa venta: si hay ventas en término
+// más viejas sin factura, no emite nada (ni reintenta) y dice cuáles van antes; las emite Tallami, de a una o con
+// "Emitir todas".
 //
 // Lo que se devuelve es un `PanelOutcome`: el aviso que muestra la pantalla (`ok`, `warn` si quedó pendiente en
 // ARCA o `error` si no se hizo) y, en la nota de crédito, el error del campo del monto. Ningún motivo lleva el CUIT.
@@ -133,8 +135,10 @@ function invoiceEnvironments(config: InvoicingConfig) {
 
 /**
  * Emite la Factura C de una venta cobrada, sin factura, de un alumno de Argentina o sin país. Con un comprobante
- * ya anotado (autorizado o pendiente) no emite otro: lo dice. Antes reintenta los pendientes, para que ninguna
- * factura más vieja salga con una fecha posterior por haberla emitido después.
+ * ya anotado (autorizado o pendiente) no emite otro: lo dice. Si hay ventas en término cobradas antes que ella y
+ * sin factura, no emite nada y las nombra: emitida primero, esta dejaría a las más viejas con una fecha posterior
+ * (y fuera de término); el botón de una venta no emite otras por su cuenta. Si no hay, antes de emitirla reintenta
+ * los pendientes, para que ninguna factura más vieja salga con una fecha posterior por haberla emitido después.
  */
 export async function issueManualInvoice(
   db: Db,
@@ -159,52 +163,34 @@ export async function issueManualInvoice(
   if (state !== null) return refused(ELECTRONIC_INVOICE_MESSAGES[state]);
   const problem = manualInvoiceProblem(sale, todayInArgentina(now));
   if (problem !== null) return refused(problem);
+  // `manualInvoiceProblem` ya rechazó una venta sin fecha de cobro.
+  const older = sale.paidOn === null ? [] : await listOlderInTermSales(db, now, emitter.config.environment, sale.paidOn);
+  if (older.length > 0) return refused(olderFirstMessage(older));
   await retryPendingVouchers(db, emitter.issuer, emitter.config, now);
-  const first = await issueOlderInTermFirst(db, emitter, sale.paidOn, now);
-  if ("outcome" in first) return first.outcome;
   const row = await invoiceSale(db, emitter.issuer, emitter.config, id, now);
-  const outcome = describeVoucher(row, "No pudimos emitir la factura. Probá de nuevo en unos minutos.", emitter.config);
-  return first.names.length === 0
-    ? outcome
-    : { ...outcome, message: `${olderIssuedMessage(first.names)} ${outcome.message}` };
+  return describeVoucher(row, "No pudimos emitir la factura. Probá de nuevo en unos minutos.", emitter.config);
 }
 
-/** Lo que se dice de las facturas más viejas que salieron antes de la que se tocó. */
-function olderIssuedMessage(names: readonly string[]): string {
-  const shown = names.slice(0, 3).join(", ");
-  const more = names.length > 3 ? " y otras" : "";
-  return `Antes se emitieron ${plural(names.length, "factura más vieja", "facturas más viejas")} (${shown}${more}) para que no salgan con una fecha posterior.`;
+/** Cuántas ventas más viejas nombra el rechazo de "Emitir factura C"; las demás solo se cuentan. */
+const MAX_NAMED_OLDER = 5;
+
+/** "2026-11-10" → "10/11": el día y el mes, para nombrar una venta en un aviso corto. */
+function dayAndMonth(isoDay: string): string {
+  const [, month, day] = isoDay.split("-");
+  return `${day}/${month}`;
 }
 
-/**
- * Antes de la factura que se tocó salen las de las ventas en término cobradas antes que ella, de la más vieja a la
- * más nueva: la lista va de la más nueva a la más vieja, y tocar de arriba para abajo dejaría a las viejas con la
- * fecha de las nuevas y fuera de término. Si una no queda autorizada, se frena: la tocada espera, porque emitirla
- * dejaría a la vieja con una fecha posterior.
- */
-async function issueOlderInTermFirst(
-  db: Db,
-  emitter: Emitter,
-  paidOn: string | null,
-  now: Date,
-): Promise<{ names: string[] } | { outcome: PanelOutcome }> {
-  if (paidOn === null) return { names: [] };
-  const older = await listOlderInTermSales(db, now, emitter.config.environment, paidOn);
-  const names: string[] = [];
-  for (const sale of older) {
-    const row = await invoiceSale(db, emitter.issuer, emitter.config, sale.id, now);
-    if (row?.status === "authorized") {
-      names.push(`${sale.student}, cobrada el ${formatDay(sale.paidOn)}`);
-      continue;
-    }
-    const reason = row ? `quedó pendiente: ${reasonOf(row, emitter.config)}` : "no se pudo emitir";
-    return {
-      outcome: warn(
-        `No se emitió la factura de ${sale.student} (cobrada el ${formatDay(sale.paidOn)}): ${reason}. Se frenó acá y no se emitió la que tocaste, para que la más vieja no salga con una fecha posterior. Reintentala desde «Para revisar».`,
-      ),
-    };
-  }
-  return { names };
+/** "a", "a y b", "a, b y c". */
+function listInSpanish(items: readonly string[]): string {
+  return items.length <= 1 ? items.join("") : `${items.slice(0, -1).join(", ")} y ${items.at(-1)}`;
+}
+
+/** Qué dice el rechazo de "Emitir factura C" con ventas en término más viejas sin factura, de la más vieja a la más nueva. */
+function olderFirstMessage(older: ReadonlyArray<{ student: string; paidOn: string }>): string {
+  const named = older.slice(0, MAX_NAMED_OLDER).map((sale) => `${sale.student} (${dayAndMonth(sale.paidOn)})`);
+  const rest = older.length - named.length;
+  const list = rest > 0 ? `${named.join(", ")} y ${rest} más` : listInSpanish(named);
+  return `Primero emití ${older.length === 1 ? "la" : "las"} de ${list}, o usá «Emitir todas».`;
 }
 
 /** El nombre del alumno de una venta, para decir de cuál se trata. */

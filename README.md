@@ -679,7 +679,7 @@ Según la documentación de Vercel que revisé (su [guía de migración](https:/
 
 ### Si una factura falla
 
-En "Facturación" → "Para revisar" aparece cada factura con error, con el motivo que dio ARCA, y un botón **Reintentar**. Casi siempre es ARCA caída o un problema del certificado (venció, o falta autorizar wsfe): se arregla y se reintenta. El sitio nunca emite dos facturas para la misma venta, aunque reintentes o se corte a mitad de camino. Las que no se emitieron por la web (ventas cargadas a mano) aparecen como "Ventas por facturar", con "Emitir factura C" o "Emitir todas"; las del exterior, con el formulario de la Factura E de siempre. Si el sitio emite una factura más de 10 días después del cobro, la fecha es la del día de emisión y el panel la marca "fuera de término".
+En "Facturación" → "Para revisar" aparece cada factura con error, con el motivo que dio ARCA, y un botón **Reintentar**. Casi siempre es ARCA caída o un problema del certificado (venció, o falta autorizar wsfe): se arregla y se reintenta. El sitio nunca emite dos facturas para la misma venta, aunque reintentes o se corte a mitad de camino. Las que no se emitieron por la web (ventas cargadas a mano) aparecen como "Ventas por facturar", con "Emitir factura C" o "Emitir todas"; las del exterior, con el formulario de la Factura E de siempre. "Emitir factura C" emite solo esa venta: si hay ventas cobradas antes, en los últimos 10 días y sin factura, no emite nada y te dice cuáles emitir primero (o usá "Emitir todas", que las emite en orden), así ninguna sale con una fecha posterior a la de su cobro. Si el sitio emite una factura más de 10 días después del cobro, la fecha es la del día de emisión y el panel la marca "fuera de término".
 
 ### Notas de crédito
 

@@ -56,11 +56,21 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-/** Una venta cobrada a mano (sin pedido de Mercado Pago) de un alumno de ese país (`null`: sin país). */
-async function manualSale(country: string | null, overrides: Parameters<typeof insertCollectedSale>[1] = {}) {
+/**
+ * Una venta cobrada a mano (sin pedido de Mercado Pago) de un alumno de ese país (`null`: sin país), con el nombre
+ * de alumno de las ventas de prueba o con `name`.
+ */
+async function manualSale(
+  country: string | null,
+  overrides: Parameters<typeof insertCollectedSale>[1] = {},
+  name?: string,
+) {
   const saleId = await insertCollectedSale(db, { paymentMethod: "transfer", source: "manual", ...overrides });
   const sale = await saleRow(db, saleId);
-  await db.update(customers).set({ country }).where(eq(customers.id, sale.customerId));
+  await db
+    .update(customers)
+    .set(name === undefined ? { country } : { country, name })
+    .where(eq(customers.id, sale.customerId));
   return saleId;
 }
 
@@ -548,25 +558,23 @@ describe("the order in which the panel issues", () => {
     expect(await issuedOn(newer)).toEqual({ issuedOn: "2026-11-12", late: false });
   });
 
-  test("clicking the newer sale of the list first issues the older in-term ones, oldest first, and says so", async () => {
-    // La lista va de la más nueva a la más vieja: tocar de arriba para abajo dejaría fuera de término a las viejas.
-    const outOfTerm = await manualSale("AR", { paidOn: "2026-10-20" });
-    const tenth = await manualSale("AR", { paidOn: "2026-11-10" });
-    const eleventh = await manualSale("AR", { paidOn: "2026-11-11" });
+  test("clicking a newer sale while older in-term ones have no invoice issues nothing and names them, oldest first", async () => {
+    // La lista va de la más nueva a la más vieja: emitir la de arriba primero dejaría fuera de término a las viejas.
+    // El botón de una fila no emite otras ventas por su cuenta: dice cuáles van antes.
+    const outOfTerm = await manualSale("AR", { paidOn: "2026-10-20" }, "Olga Vieja");
+    const eleventh = await manualSale(null, { paidOn: "2026-11-11" }, "Beto Sin País");
+    const tenth = await manualSale("AR", { paidOn: "2026-11-10" }, "Ana Argentina");
     const twelfth = await manualSale("AR", { paidOn: "2026-11-12" });
-    const abroad = await manualSale("BR", { paidOn: "2026-11-09" });
+    const abroad = await manualSale("BR", { paidOn: "2026-11-09" }, "Caio Brasil");
 
     const outcome = await issueManualInvoice(db, emitter(), twelfth, NOW);
 
-    expect(outcome.tone).toBe("ok");
-    expect(outcome.message).toContain("2 facturas más viejas");
-    expect(outcome.message).toContain("00005-00000048");
-    expect(await issuedOn(tenth)).toEqual({ issuedOn: "2026-11-10", late: false });
-    expect(await issuedOn(eleventh)).toEqual({ issuedOn: "2026-11-11", late: false });
-    expect(await issuedOn(twelfth)).toEqual({ issuedOn: "2026-11-12", late: false });
-    // Las que no son de ese caso no se tocan: la de más de 10 días y la del exterior.
-    expect(await vouchersOf(db, outOfTerm)).toEqual([]);
-    expect(await vouchersOf(db, abroad)).toEqual([]);
+    expect(outcome).toEqual({
+      tone: "error",
+      message: "Primero emití las de Ana Argentina (10/11) y Beto Sin País (11/11), o usá «Emitir todas».",
+    });
+    expect(issuer.authorizeCalls).toEqual([]);
+    for (const id of [outOfTerm, tenth, eleventh, twelfth, abroad]) expect(await vouchersOf(db, id)).toEqual([]);
   });
 
   test("clicking the oldest in-term sale issues only that one", async () => {
@@ -575,22 +583,53 @@ describe("the order in which the panel issues", () => {
 
     const outcome = await issueManualInvoice(db, emitter(), tenth, NOW);
 
-    expect(outcome.message).not.toContain("más viejas");
+    expect(outcome.tone).toBe("ok");
+    expect(outcome.message).not.toContain("Primero emití");
+    expect(await issuedOn(tenth)).toEqual({ issuedOn: "2026-11-10", late: false });
     expect(await vouchersOf(db, twelfth)).toEqual([]);
   });
 
-  test("if an older sale is not authorized, the clicked one waits and the message says which one failed", async () => {
-    const tenth = await manualSale("AR", { paidOn: "2026-11-10" });
-    const twelfth = await manualSale("AR", { paidOn: "2026-11-12" });
+  test("the refusal comes before anything is asked of ARCA: not even the pending vouchers are retried", async () => {
+    const waiting = await manualSale("AR", { paidOn: "2026-11-09" });
     issuer.unavailable = true;
+    await issueManualInvoice(db, emitter(), waiting, NOW);
+    issuer.unavailable = false;
+    await manualSale("AR", { paidOn: "2026-11-10" }, "Ana Argentina");
+    const twelfth = await manualSale("AR", { paidOn: "2026-11-12" });
 
     const outcome = await issueManualInvoice(db, emitter(), twelfth, NOW);
 
-    expect(outcome.tone).toBe("warn");
-    expect(outcome.message).toContain("Lucía Alumna Reservada");
-    expect(outcome.message).toContain("10/11/2026");
+    expect(outcome).toEqual({ tone: "error", message: "Primero emití la de Ana Argentina (10/11), o usá «Emitir todas»." });
+    expect(issuer.authorizeCalls).toEqual([]);
+    expect(await vouchersOf(db, waiting)).toMatchObject([{ status: "pending" }]);
     expect(await vouchersOf(db, twelfth)).toEqual([]);
-    expect(await vouchersOf(db, tenth)).toMatchObject([{ status: "pending" }]);
+  });
+
+  test("with many older sales it names the five oldest and says how many more there are", async () => {
+    const days = ["2026-11-04", "2026-11-05", "2026-11-06", "2026-11-07", "2026-11-08", "2026-11-09", "2026-11-10"];
+    for (const [index, paidOn] of days.entries()) await manualSale("AR", { paidOn }, `Alumno ${index + 1}`);
+    const newest = await manualSale("AR", { paidOn: "2026-11-13" });
+
+    const outcome = await issueManualInvoice(db, emitter(), newest, NOW);
+
+    expect(outcome.message).toBe(
+      "Primero emití las de Alumno 1 (04/11), Alumno 2 (05/11), Alumno 3 (06/11), Alumno 4 (07/11), Alumno 5 (08/11) y 2 más, o usá «Emitir todas».",
+    );
+    expect(issuer.authorizeCalls).toEqual([]);
+  });
+
+  test("Emitir todas still issues the older in-term sales first, so the batch is the way to issue them all", async () => {
+    const eleventh = await manualSale("AR", { paidOn: "2026-11-11" });
+    const tenth = await manualSale("AR", { paidOn: "2026-11-10" });
+    const twelfth = await manualSale("AR", { paidOn: "2026-11-12" });
+    expect((await issueManualInvoice(db, emitter(), twelfth, NOW)).tone).toBe("error");
+
+    const outcome = await issueAllManualInvoices(db, emitter(), NOW);
+
+    expect(outcome.tone).toBe("ok");
+    expect(await issuedOn(tenth)).toEqual({ issuedOn: "2026-11-10", late: false });
+    expect(await issuedOn(eleventh)).toEqual({ issuedOn: "2026-11-11", late: false });
+    expect(await issuedOn(twelfth)).toEqual({ issuedOn: "2026-11-12", late: false });
   });
 
   test("retrying one voucher first retries the older pending ones", async () => {

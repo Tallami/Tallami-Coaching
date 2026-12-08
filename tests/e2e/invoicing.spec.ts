@@ -16,6 +16,7 @@ import {
   tickAndPay,
 } from "../helpers/checkout-e2e";
 import { newStudentBrowser, signIn, uniqueProviderStudent } from "../helpers/portal-e2e";
+import { addDays, todayInArgentina } from "../../src/admin/metrics/period";
 import { formatMoney } from "../../src/lib/money";
 import es from "../../messages/es.json" with { type: "json" };
 
@@ -572,6 +573,46 @@ test("a collected sale of a student from Argentina gets its Factura C from the l
     await panel.page.getByRole("button", { name: "Marcar como facturadas" }).click();
     await expect(panel.page).toHaveURL(/guardada=facturadas&cantidad=1$/);
     await expect(brazilianRow).toHaveCount(0);
+  } finally {
+    await panel.context.close();
+  }
+});
+
+test("Emitir factura C of a sale issues nothing while an older sale of the last 10 days has no invoice, and names it", async ({
+  browser,
+}) => {
+  // Va después del test de arriba: una venta de ayer sin factura frena el botón de cualquier venta de hoy, así que
+  // al final se marcan las dos como «No requiere factura».
+  const older = uniqueName("Olivia anterior");
+  const newer = uniqueName("Nico posterior");
+  const yesterday = addDays(todayInArgentina(), -1);
+  const panel = await openPanel(browser);
+  try {
+    await createSale(panel.page, { student: older, paidOn: yesterday });
+    await createSale(panel.page, { student: newer });
+    await openBilling(panel.page);
+    const list = panel.page.getByTestId("uninvoiced");
+    const rowOf = (student: string) => list.getByRole("row").filter({ hasText: student });
+
+    await rowOf(newer).getByRole("button", { name: /^Emitir factura C/ }).click();
+
+    // No emite la de hoy ni la de ayer: dice cuál va primero, con su día, y ofrece "Emitir todas".
+    const refusal = feedback(panel.page, /^Primero emití/);
+    await expect(refusal).toContainText(`${older} (${yesterday.slice(8, 10)}/${yesterday.slice(5, 7)})`);
+    await expect(refusal).toContainText("o usá «Emitir todas».");
+    await expect(rowOf(newer)).toHaveCount(1);
+    await expect(rowOf(older)).toHaveCount(1);
+    await expect(rowOf(newer).getByRole("button", { name: /^Emitir factura C/ })).toBeVisible();
+
+    await panel.page.goto(BILLING);
+    await expect(panel.page.locator("form[data-hydrated='true']")).toBeVisible();
+    for (const student of [older, newer]) {
+      await panel.page.getByRole("checkbox", { name: new RegExp(`Elegir la venta de ${student}`) }).check();
+    }
+    await panel.page.getByRole("button", { name: "No requiere factura", exact: true }).click();
+    await expect(panel.page).toHaveURL(/guardada=sin-factura&cantidad=2$/);
+    await expect(rowOf(older)).toHaveCount(0);
+    await expect(rowOf(newer)).toHaveCount(0);
   } finally {
     await panel.context.close();
   }
