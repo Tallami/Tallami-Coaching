@@ -9,7 +9,7 @@ import { DEMO_MONOTRIBUTO_SETTINGS, buildDemoData } from "@/admin/demo-data";
 import { DEMO_INTEREST_ID_BASE } from "@/admin/demo-interest";
 import { getMonotributoSettings } from "@/admin/settings/read";
 import type { Db } from "@/db/client";
-import { customers, interestEvents, sales, settings } from "@/db/schema";
+import { customers, electronicVouchers, interestEvents, sales, settings } from "@/db/schema";
 import {
   SeedArgumentError,
   clearDemo,
@@ -65,6 +65,27 @@ async function rowCounts(db: Db) {
 }
 
 const NOTHING = { customers: 0, sales: 0, interest: 0, keptCustomers: [] };
+
+/** Un comprobante autorizado del servidor falso (`local`) de la venta `saleId`; una nota de crédito lleva su factura. */
+function authorizedVoucher(saleId: string, kind: "invoice" | "credit_note", number: number, associatedVoucherId?: string) {
+  return {
+    saleId,
+    kind,
+    voucherType: kind === "invoice" ? 11 : 13,
+    environment: "local" as const,
+    pointOfSale: 5,
+    number,
+    issuedOn: TODAY,
+    amountArsMinor: 100_000,
+    serviceFrom: TODAY,
+    serviceTo: TODAY,
+    paymentDue: TODAY,
+    cae: `7515799000000${number}`,
+    caeDueOn: TODAY,
+    status: "authorized" as const,
+    associatedVoucherId: associatedVoucherId ?? null,
+  };
+}
 
 describe("parseSeedArgs", () => {
   test("no arguments loads the demo data; --clear takes it out", () => {
@@ -204,6 +225,29 @@ describe("clearDemo", () => {
 
     await clearDemo(db);
     expect(await rowCounts(db)).toEqual({ customers: 0, sales: 0, interest: 0 });
+  });
+
+  test("takes out the electronic vouchers of the demo sales first, credit notes included, and leaves the real ones", async () => {
+    const db = await createTestDb();
+    const real = await addRealRows(db);
+    await seedDemo(db, TODAY);
+    const [demoSale] = buildDemoData(TODAY).sales;
+    // Lo que deja un "Emitir todas" sobre los datos de ejemplo con ARCA_ENVIRONMENT=local: factura y nota de crédito.
+    const [invoice] = await db.insert(electronicVouchers).values(authorizedVoucher(demoSale.id, "invoice", 1)).returning();
+    await db.insert(electronicVouchers).values(authorizedVoucher(demoSale.id, "credit_note", 1, invoice.id));
+    const [realVoucher] = await db.insert(electronicVouchers).values(authorizedVoucher(real.saleId, "invoice", 2)).returning();
+
+    const cleared = await clearDemo(db);
+
+    expect(cleared.sales).toBe(buildDemoData(TODAY).sales.length);
+    expect(await db.select({ id: electronicVouchers.id }).from(electronicVouchers)).toEqual([{ id: realVoucher.id }]);
+    expect(await rowCounts(db)).toEqual({ customers: 1, sales: 1, interest: 1 });
+
+    // Y cargar de nuevo, que también borra lo de la vez anterior, tampoco se traba.
+    await seedDemo(db, TODAY);
+    await db.insert(electronicVouchers).values(authorizedVoucher(demoSale.id, "invoice", 3));
+    await expect(seedDemo(db, TODAY)).resolves.toBeDefined();
+    expect(await db.select({ id: electronicVouchers.id }).from(electronicVouchers)).toEqual([{ id: realVoucher.id }]);
   });
 
   test("seeding again does not break because a real sale is tied to a demo student", async () => {

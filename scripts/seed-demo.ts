@@ -17,8 +17,11 @@
 //
 // `--clear` va en una transacción y nunca borra datos reales: si una venta tuya
 // quedó atada a un alumno de ejemplo, ese alumno se queda (y el comando lo avisa).
+// Los comprobantes electrónicos de las ventas de ejemplo (los que deja, por ejemplo,
+// "Emitir todas" con el ARCA falso de `ARCA_ENVIRONMENT=local`) se borran con ellas:
+// solo existen en esta base local, y si quedaran la base no dejaría borrar la venta.
 
-import { and, eq, exists, gte, like, notExists, sql } from "drizzle-orm";
+import { and, eq, exists, gte, isNotNull, like, notExists, sql } from "drizzle-orm";
 import { pathToFileURL } from "node:url";
 import {
   DEMO_CUSTOMER_ID_PREFIX,
@@ -32,7 +35,7 @@ import { MONOTRIBUTO_SETTING_KEY } from "../src/admin/settings/read";
 import { getDb, type Db } from "../src/db/client";
 import { closeDb } from "../src/db/close";
 import { getDatabaseUrl } from "../src/db/config";
-import { customers, interestEvents, sales, settings } from "../src/db/schema";
+import { customers, electronicVouchers, interestEvents, sales, settings } from "../src/db/schema";
 
 /** Se intentó cargar los datos de ejemplo en una base que no es la local. */
 export class DemoSeedRefusedError extends Error {
@@ -86,14 +89,20 @@ type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
 
 const isDemoSale = like(sql`${sales.id}::text`, `${DEMO_SALE_ID_PREFIX}%`);
 const isDemoCustomer = like(sql`${customers.id}::text`, `${DEMO_CUSTOMER_ID_PREFIX}%`);
+const isDemoSaleVoucher = like(sql`${electronicVouchers.saleId}::text`, `${DEMO_SALE_ID_PREFIX}%`);
 
 /**
  * Saca de la base todo lo que es de ejemplo, dentro de la transacción que se
- * pasa: las ventas (antes que los alumnos, que las referencian), los clics del
- * rango reservado y los alumnos. Un alumno de ejemplo con una venta que no es de
- * ejemplo (cargada a mano) no se borra: queda en `keptCustomers`.
+ * pasa: los comprobantes electrónicos de las ventas de ejemplo (antes que las
+ * ventas: la base no deja borrar una venta con comprobantes; y las notas de
+ * crédito antes que sus facturas), las ventas (antes que los alumnos, que las
+ * referencian), los clics del rango reservado y los alumnos. Un alumno de ejemplo
+ * con una venta que no es de ejemplo (cargada a mano) no se borra: queda en
+ * `keptCustomers`.
  */
 async function removeDemoRows(tx: Tx): Promise<ClearResult> {
+  await tx.delete(electronicVouchers).where(and(isDemoSaleVoucher, isNotNull(electronicVouchers.associatedVoucherId)));
+  await tx.delete(electronicVouchers).where(isDemoSaleVoucher);
   const removedSales = await tx.delete(sales).where(isDemoSale).returning({ id: sales.id });
   const removedInterest = await tx
     .delete(interestEvents)
