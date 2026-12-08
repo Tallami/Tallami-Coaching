@@ -11,7 +11,9 @@ interface SaleVouchersProps {
 }
 
 /** El PDF y "Compartir en su portal" (o "Dejar de compartir") de un comprobante autorizado. */
-function VoucherActions({ voucher, subject, canDownload }: { voucher: SaleVoucherView; subject: string; canDownload: boolean }) {
+function VoucherActions({ voucher, student, canDownload }: { voucher: SaleVoucherView; student: string; canDownload: boolean }) {
+  // Qué comprobante es, con el alumno: "Factura C 00005-00000046 de Ana", para los botones y el diálogo.
+  const subject = `${voucher.kindLabel} ${voucher.number} de ${student}`;
   return (
     <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
       {canDownload ? (
@@ -38,7 +40,6 @@ function VoucherActions({ voucher, subject, canDownload }: { voucher: SaleVouche
 
 /** Un comprobante de la venta: su tipo, número, fecha, importe y CAE; uno pendiente solo dice que espera a ARCA. */
 function VoucherItem({ voucher, student, canDownload }: { voucher: SaleVoucherView; student: string; canDownload: boolean }) {
-  const subject = `${voucher.kindLabel} ${voucher.number ?? ""} de ${student}`;
   return (
     <li
       data-testid="sale-voucher"
@@ -69,7 +70,7 @@ function VoucherItem({ voucher, student, canDownload }: { voucher: SaleVoucherVi
           </>
         )}
       </div>
-      {voucher.isPending ? null : <VoucherActions voucher={voucher} subject={subject} canDownload={canDownload} />}
+      {voucher.isPending ? null : <VoucherActions voucher={voucher} student={student} canDownload={canDownload} />}
     </li>
   );
 }
