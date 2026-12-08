@@ -11,6 +11,7 @@ import {
   issueAllManualInvoicesAction,
   issueCreditNoteAction,
   issueManualInvoiceAction,
+  issueSaleCreditNoteAction,
   retryAllVouchersAction,
   retryVoucherAction,
   shareVoucherAction,
@@ -212,22 +213,35 @@ export function DismissCreditButton({ saleId, student, subject }: { saleId: stri
   );
 }
 
-/**
- * El formulario del monto de la nota de crédito de un reembolso parcial: en pesos, hasta lo que queda por anular.
- * Manda también lo anulado que vio al dibujarse (`credited`): si otra nota se emitió mientras tanto, el servidor no
- * emite nada. Con un error en el monto, el foco va al campo; al emitirse, el campo se vacía.
- */
-export function PartialCreditForm({
-  saleId,
-  subject,
-  remaining,
-  creditedMinor,
-}: {
+interface CreditFormProps {
   saleId: string;
+  /** Qué se anula, para el nombre accesible del formulario y del botón. */
   subject: string;
   remaining: string;
   creditedMinor: number;
-}) {
+}
+
+/** El formulario del reembolso parcial de «Notas de crédito por emitir». */
+export function PartialCreditForm({ saleId, ...form }: CreditFormProps) {
+  return <CreditAmountForm {...form} send={(formData) => issueCreditNoteAction(saleId, formData)} />;
+}
+
+/** El formulario de la nota de crédito de la ficha de una venta: por cualquier monto hasta lo que queda por anular. */
+export function SaleCreditForm({ saleId, ...form }: CreditFormProps) {
+  return <CreditAmountForm {...form} send={(formData) => issueSaleCreditNoteAction(saleId, formData)} />;
+}
+
+/**
+ * El formulario del monto de una nota de crédito: en pesos, hasta lo que queda por anular. Manda también lo anulado
+ * que vio al dibujarse (`credited`): si otra nota se emitió mientras tanto, el servidor no emite nada. Con un error en
+ * el monto, el foco va al campo; al emitirse, el campo se vacía.
+ */
+function CreditAmountForm({
+  subject,
+  remaining,
+  creditedMinor,
+  send,
+}: Omit<CreditFormProps, "saleId"> & { send: (formData: FormData) => Promise<PanelOutcome> }) {
   const { run, isBusy } = useFeedback();
   const [amount, setAmount] = useState("");
   const [error, setError] = useState<string | undefined>();
@@ -237,7 +251,7 @@ export function PartialCreditForm({
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const formData = new FormData(event.currentTarget);
-    const outcome = await run(() => issueCreditNoteAction(saleId, formData));
+    const outcome = await run(() => send(formData));
     const fieldError = outcome.fieldErrors?.amount;
     setError(fieldError);
     if (fieldError) inputRef.current?.focus();

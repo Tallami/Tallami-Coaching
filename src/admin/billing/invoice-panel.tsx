@@ -51,7 +51,7 @@ function ElectronicNote({ electronic }: { electronic: "authorized" | "pending" }
     <>
       Es una factura electrónica ya autorizada por ARCA, así que no se vuelve a pendiente. Si la venta devuelve toda la
       plata, la nota de crédito sale sola; si el reembolso es parcial o hay un contracargo, la emitís desde{" "}
-      <BillingLink>Facturación</BillingLink>.
+      <BillingLink>Facturación</BillingLink> o acá abajo, en «Comprobantes electrónicos».
     </>
   );
 }

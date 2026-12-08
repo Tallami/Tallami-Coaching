@@ -7,6 +7,7 @@ import {
   issueAllManualInvoices,
   issueCreditNote,
   issueManualInvoice,
+  issueSaleCreditNote,
   retryAllVouchers,
   retryOneVoucher,
   shareVoucher,
@@ -83,6 +84,20 @@ export async function issueCreditNoteAction(saleId: string, formData: FormData):
   const credited = whole(formData, "credited");
   return withEmitter((db, emitter) =>
     issueCreditNote(db, emitter, saleId, typeof amount === "string" ? amount : "", credited),
+  );
+}
+
+/**
+ * "Emitir nota de crédito" de la ficha de una venta: por el monto en pesos que escribió Tallami (`amount`, obligatorio),
+ * hasta lo que queda por anular de su factura. `credited` es lo que anulaban las notas de esa factura cuando se dibujó
+ * el formulario, en centavos: si ya cambió, no se emite nada.
+ */
+export async function issueSaleCreditNoteAction(saleId: string, formData: FormData): Promise<PanelOutcome> {
+  await requireAdmin();
+  const amount = formData.get("amount");
+  const credited = whole(formData, "credited");
+  return withEmitter((db, emitter) =>
+    issueSaleCreditNote(db, emitter, saleId, typeof amount === "string" ? amount : "", credited),
   );
 }
 

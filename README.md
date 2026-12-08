@@ -629,7 +629,7 @@ Lo que **no** hace:
 - No factura las ventas del exterior (PayPal, cripto): esas siguen siendo Factura E hecha por vos en ARCA, y las anotás en el panel como siempre.
 - No factura solo lo que cargás a mano en Ventas: en "Facturación" tienen un botón "Emitir factura C" (para alumnos de Argentina), una por una o todas juntas.
 - No devuelve plata: los reembolsos se hacen en Mercado Pago; el sitio solo emite la nota de crédito.
-- **El PDF de la factura no le llega al alumno**, ni por email ni en el portal, salvo que vos lo compartas. Si un comprador la exige, entrá a "Facturación", buscá la factura emitida y tocá "Compartir en su portal": desde ese momento la ve en su compra y la puede bajar. "Dejar de compartir" la vuelve a esconder. El PDF lleva tus datos (nombre, CUIT, domicilio) porque la ley lo exige; el sitio no los muestra en ningún otro lado.
+- **El PDF de la factura no le llega al alumno**, ni por email ni en el portal, salvo que vos lo compartas. Si un comprador la exige, abrí su venta (en "Ventas") y, en «Comprobantes electrónicos», tocá "Compartir en su portal" en la factura (las últimas 100 también están en "Facturación" → "Comprobantes emitidos"; en la ficha de la venta están todas, aunque sean viejas): desde ese momento la ve en su compra y la puede bajar. "Dejar de compartir" la vuelve a esconder. El PDF lleva tus datos (nombre, CUIT, domicilio) porque la ley lo exige; el sitio no los muestra en ningún otro lado.
 
 Si falta algo de la configuración, la facturación queda **apagada**: las ventas se cobran igual, quedan por facturar y el panel "Facturación" te dice qué variable falta.
 
@@ -685,6 +685,7 @@ En "Facturación" → "Para revisar" aparece cada factura con error, con el moti
 
 - **Reembolso total** de una venta con factura emitida por el sitio (el aviso de Mercado Pago, o cuando pasás la venta a "Reembolsada" o "Cancelada" en el panel): el sitio emite solo la Nota de Crédito C por el total, asociada a la factura.
 - **Reembolso parcial o contracargo:** no se emite sola. En "Para revisar" aparece "Emitir nota de crédito": escribís el monto, o dejás el total, o la descartás.
+- **Cualquier otro monto** (por ejemplo, un segundo reembolso parcial del mismo pago, que "Para revisar" ya no muestra): en la ficha de la venta, «Comprobantes electrónicos» → "Emitir nota de crédito", con el monto en pesos (hasta lo que queda por anular de la factura). Emitila cuando ya devolviste esa plata en Mercado Pago: ARCA no deja deshacerla.
 - **Compras de 150 días sin usar:** aparecen en "Para revisar" para devolver; devolvés en Mercado Pago y, al llegar el aviso, sale la nota de crédito.
 
 Una nota de crédito también se puede compartir con el alumno ("Compartir en su portal"), igual que una factura.

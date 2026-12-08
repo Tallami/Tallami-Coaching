@@ -5,6 +5,7 @@ import {
   issueAllManualInvoicesAction,
   issueCreditNoteAction,
   issueManualInvoiceAction,
+  issueSaleCreditNoteAction,
   retryAllVouchersAction,
   retryVoucherAction,
   shareVoucherAction,
@@ -44,6 +45,7 @@ const ACTIONS: Array<[string, () => Promise<unknown>]> = [
   ["issueManualInvoiceAction", () => issueManualInvoiceAction(SALE_ID)],
   ["issueAllManualInvoicesAction", () => issueAllManualInvoicesAction()],
   ["issueCreditNoteAction", () => issueCreditNoteAction(SALE_ID, new FormData())],
+  ["issueSaleCreditNoteAction", () => issueSaleCreditNoteAction(SALE_ID, new FormData())],
   ["dismissCreditNoteAction", () => dismissCreditNoteAction(SALE_ID)],
   ["shareVoucherAction", () => shareVoucherAction(SALE_ID, true)],
 ];

@@ -3,7 +3,9 @@ import Link from "next/link";
 import { requireAdmin } from "@/admin/auth/require-admin";
 import { BINDING_ENVIRONMENTS } from "@/admin/billing/invoicing";
 import { InvoicePanel } from "@/admin/billing/invoice-panel";
+import { loadSaleVouchersView } from "@/admin/billing/invoicing-view";
 import { electronicInvoiceState } from "@/admin/billing/review-data";
+import { SaleVouchers } from "@/admin/billing/sale-vouchers";
 import { invoiceUndoNotice } from "@/admin/billing/saved-notice";
 import { todayInArgentina } from "@/admin/dates";
 import { ADMIN_ROUTES } from "@/admin/routes";
@@ -21,6 +23,7 @@ import { Notice } from "@/admin/ui/notice";
 import { PageHeader } from "@/admin/ui/page-header";
 import { Button } from "@/components/ui/button";
 import { getDb } from "@/db/client";
+import { readInvoicingSetup } from "@/invoicing/config";
 import { listDeliveriesForSale } from "@/portal/deliveries";
 import { PanelShell } from "@/app/admin/panel-shell";
 import { markInvoicePendingAction, updateSaleAction } from "../actions";
@@ -52,7 +55,13 @@ export default async function EditSalePage(props: PageProps<"/admin/ventas/[id]"
     );
   }
 
-  const deliveryRows = toDeliveryRows(sale.id, await listDeliveriesForSale(db, sale.id));
+  const [deliveries, vouchers, electronic] = await Promise.all([
+    listDeliveriesForSale(db, sale.id),
+    // Todos sus comprobantes, sin el tope de la lista de Facturación: el PDF y "Compartir" de uno viejo están acá.
+    loadSaleVouchersView(db, sale.id, readInvoicingSetup()),
+    electronicInvoiceState(db, sale.id, BINDING_ENVIRONMENTS),
+  ]);
+  const deliveryRows = toDeliveryRows(sale.id, deliveries);
 
   return (
     <PanelShell active="sales">
@@ -70,8 +79,9 @@ export default async function EditSalePage(props: PageProps<"/admin/ventas/[id]"
         sale={sale}
         undoAction={markInvoicePendingAction.bind(null, sale.id)}
         today={todayInArgentina()}
-        electronic={await electronicInvoiceState(db, sale.id, BINDING_ENVIRONMENTS)}
+        electronic={electronic}
       />
+      <SaleVouchers saleId={sale.id} student={sale.customerName} view={vouchers} />
       <ReplayCodesCard sale={sale} />
       <DeliveriesCard saleId={sale.id} deliveries={deliveryRows} />
       <SaleForm

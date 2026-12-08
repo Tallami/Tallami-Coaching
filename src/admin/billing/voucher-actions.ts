@@ -1,13 +1,14 @@
-// Lo que el panel de Facturación hace con los comprobantes electrónicos, sin la sesión ni el formulario: emitir a
-// mano la Factura C de una venta (o de todas las que se pueden), emitir una nota de crédito por un reembolso
-// parcial o un contracargo (o decir que no hace falta), reintentar los pendientes y compartir un comprobante con el
-// alumno. Las acciones del servidor (`src/app/admin/facturacion/comprobantes-actions.ts`) piden la sesión y llaman
-// a estas funciones; vivir acá permite probarlas con una base de prueba y un emisor en memoria.
+// Lo que el panel hace con los comprobantes electrónicos, sin la sesión ni el formulario: emitir a mano la Factura C
+// de una venta (o de todas las que se pueden), emitir una nota de crédito por un reembolso parcial o un contracargo
+// (o decir que no hace falta) o, desde la ficha de la venta, por el monto que escribe Tallami; reintentar los
+// pendientes y compartir un comprobante con el alumno. Las acciones del servidor
+// (`src/app/admin/facturacion/comprobantes-actions.ts`) piden la sesión y llaman a estas funciones; vivir acá
+// permite probarlas con una base de prueba y un emisor en memoria.
 //
 // Una venta, una factura: toda emisión pasa por las funciones de `src/invoicing/vouchers.ts` (con el turno y los
 // índices únicos de la base), así que un doble clic, dos administradores o un reintento no hacen dos facturas.
-// Con las notas de crédito parciales el formulario manda además lo que anulaban las notas de esa factura cuando se
-// dibujó, y se compara adentro de la transacción que arma la nota (`creditSale`): si cambió, no se emite nada.
+// Con las notas de crédito por un monto el formulario manda además lo que anulaban las notas de esa factura cuando
+// se dibujó, y se compara adentro de la transacción que arma la nota (`creditSale`): si cambió, no se emite nada.
 //
 // El orden importa por las fechas: ARCA no acepta un comprobante con fecha anterior a la del último de su tipo, y
 // uno fuera de término sale con la de hoy. Por eso antes de emitir algo se reintentan los pendientes (los más
@@ -50,6 +51,8 @@ import {
   formatVoucherNumber,
   listCreditsDue,
   listPendingVouchers,
+  listSaleVouchers,
+  saleCreditState,
 } from "./review-data";
 
 /** La facturación encendida: su configuración y su emisor. */
@@ -302,9 +305,7 @@ export async function issueCreditNote(
   now: Date = new Date(),
 ): Promise<PanelOutcome> {
   if (!isUuid(saleId)) return refused(NOT_FOUND);
-  if (expectedCredited === undefined || !Number.isSafeInteger(expectedCredited) || expectedCredited < 0) {
-    return refused(STALE_FORM);
-  }
+  if (!isCreditedTotal(expectedCredited)) return refused(STALE_FORM);
   const id = saleId.toLowerCase();
   const [due] = await listCreditsDue(db, emitter.config, id);
   if (!due) return refused(await whyNoCreditDue(db, emitter.config, id));
@@ -319,11 +320,62 @@ export async function issueCreditNote(
     { amountArsMinor: amount.amountArsMinor, expectedCreditedArsMinor: expectedCredited },
     now,
   );
+  return creditNoteOutcome(row, emitter.config);
+}
+
+/** ¿Es lo anulado que manda un formulario (centavos, entero, no negativo)? Sin eso no se emite nada. */
+function isCreditedTotal(value: number | undefined): value is number {
+  return value !== undefined && Number.isSafeInteger(value) && value >= 0;
+}
+
+/** Cómo quedó una nota de crédito pedida desde el panel; `null` es que el pedido ya no valía (otra nota mientras tanto). */
+function creditNoteOutcome(row: VoucherRow | null, config: InvoicingConfig): PanelOutcome {
   if (row === null) return refused(STALE_FORM);
   if (row.status === "authorized") {
     return ok(`Nota de crédito C ${numberOf(row)} emitida por ${formatMoney(row.amountArsMinor, "ARS")}.`);
   }
-  return describeVoucher(row, "No pudimos emitir la nota de crédito.", emitter.config);
+  return describeVoucher(row, "No pudimos emitir la nota de crédito.", config);
+}
+
+/** Por qué la ficha de una venta no deja emitir una nota de crédito de su factura. */
+const SALE_CREDIT_REFUSALS = {
+  no_invoice: "Esta venta no tiene una factura electrónica autorizada en el ambiente de ahora: no hay nada para anular.",
+  pending_note: "Ya hay una nota de crédito pendiente para esta venta: reintentala desde «Para revisar».",
+  credited: "La factura ya está anulada por completo.",
+} as const;
+
+/**
+ * "Emitir nota de crédito" de la ficha de una venta: una Nota de Crédito C de su factura autorizada en el ambiente de
+ * ahora, por el monto escrito (en pesos, obligatorio), hasta lo que queda por anular. Sirve para lo que «Notas de
+ * crédito por emitir» ya no muestra, como un segundo reembolso parcial del mismo pago. `expectedCredited` es lo que
+ * anulaban las notas de esa factura cuando se dibujó el formulario: sin él, o si ya no es lo que anulan, no se emite
+ * nada; y se vuelve a comparar adentro de la transacción que arma la nota (`creditSale`), con la factura bloqueada.
+ */
+export async function issueSaleCreditNote(
+  db: Db,
+  emitter: Emitter,
+  saleId: string,
+  amountText: string,
+  expectedCredited: number | undefined,
+  now: Date = new Date(),
+): Promise<PanelOutcome> {
+  if (!isUuid(saleId)) return refused(NOT_FOUND);
+  if (!isCreditedTotal(expectedCredited)) return refused(STALE_FORM);
+  const id = saleId.toLowerCase();
+  const credit = saleCreditState(await listSaleVouchers(db, id), emitter.config.environment);
+  if (credit.state !== "open") return refused(SALE_CREDIT_REFUSALS[credit.state]);
+  if (credit.creditedArsMinor !== expectedCredited) return refused(STALE_FORM);
+  const amount = creditAmount(amountText, { cause: "partial", remainingArsMinor: credit.remainingArsMinor });
+  if ("error" in amount) return refused("Revisá el monto.", { amount: amount.error });
+  const row = await creditSale(
+    db,
+    emitter.issuer,
+    emitter.config,
+    id,
+    { amountArsMinor: amount.amountArsMinor, expectedCreditedArsMinor: expectedCredited },
+    now,
+  );
+  return creditNoteOutcome(row, emitter.config);
 }
 
 /**

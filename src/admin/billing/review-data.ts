@@ -4,15 +4,17 @@
 //
 // Todo va con el ambiente de la configuración de ahora (nunca con su punto de venta: un comprobante anotado con
 // otro punto de venta, por una variable mal escrita al principio, tiene que verse igual, con su punto de venta a
-// la vista). Los de otro ambiente no se mezclan, salvo en la lista de emitidos, que los muestra todos marcando
-// los de prueba. Los comprobantes de homologación son una prueba y no cuentan como la factura de una venta.
+// la vista). Los de otro ambiente no se mezclan, salvo en la lista de emitidos y en la ficha de la venta, que los
+// muestran todos marcando los de prueba. Los comprobantes de homologación son una prueba y no cuentan como la
+// factura de una venta.
 
 import { and, asc, desc, eq, inArray, isNull, ne, or, sql } from "drizzle-orm";
 import type { SaleItem } from "@/admin/catalog";
 import type { Db } from "@/db/client";
 import { customers, electronicVouchers, orders, sales } from "@/db/schema";
+import { isUuid } from "@/db/uuid";
 import type { InvoicingConfig } from "@/invoicing/config";
-import type { ArcaEnvironment, VoucherKind } from "@/invoicing/policy";
+import type { ArcaEnvironment, VoucherKind, VoucherStatus } from "@/invoicing/policy";
 import { hasPartialRefundNote } from "@/payments/apply";
 
 /** Cuántos comprobantes trae cada lista como mucho: la pantalla tiene que poder leerse. */
@@ -240,6 +242,87 @@ export async function listIssuedVouchers(db: Db, limit: number = ISSUED_LIST_LIM
     .limit(limit);
   // Un autorizado siempre tiene número y CAE (restricción de la base).
   return rows.map((row) => ({ ...row, item: row.item as SaleItem, number: row.number ?? 0, cae: row.cae ?? "" }));
+}
+
+export interface SaleVoucherRow {
+  id: string;
+  kind: VoucherKind;
+  status: VoucherStatus;
+  environment: ArcaEnvironment;
+  pointOfSale: number;
+  /** El número autorizado, o el esperado mientras está pendiente (`null` antes del primer intento). */
+  number: number | null;
+  issuedOn: string;
+  amountArsMinor: number;
+  cae: string | null;
+  sharedAt: Date | null;
+  late: boolean;
+}
+
+/** En la ficha de la venta, los comprobantes de verdad primero y los de prueba al final. */
+const ENVIRONMENT_ORDER = sql`case ${electronicVouchers.environment} when 'produccion' then 0 when 'local' then 1 else 2 end`;
+/** Y en cada ambiente, la factura antes que sus notas de crédito. */
+const KIND_ORDER = sql`case ${electronicVouchers.kind} when 'invoice' then 0 else 1 end`;
+
+/**
+ * Todos los comprobantes de la venta, de todos los ambientes y sin tope: la ficha de la venta los muestra aunque ya
+ * no entren en la lista de emitidos de Facturación. Primero los de producción y al final los de prueba; en cada
+ * ambiente la factura y después sus notas de crédito, de la más vieja a la más nueva. Un id que no es un id: ninguno.
+ */
+export async function listSaleVouchers(db: Db, saleId: string): Promise<SaleVoucherRow[]> {
+  if (!isUuid(saleId)) return [];
+  return db
+    .select({
+      id: electronicVouchers.id,
+      kind: electronicVouchers.kind,
+      status: electronicVouchers.status,
+      environment: electronicVouchers.environment,
+      pointOfSale: electronicVouchers.pointOfSale,
+      number: electronicVouchers.number,
+      issuedOn: electronicVouchers.issuedOn,
+      amountArsMinor: electronicVouchers.amountArsMinor,
+      cae: electronicVouchers.cae,
+      sharedAt: electronicVouchers.sharedAt,
+      late: electronicVouchers.late,
+    })
+    .from(electronicVouchers)
+    .where(eq(electronicVouchers.saleId, saleId.toLowerCase()))
+    .orderBy(
+      ENVIRONMENT_ORDER,
+      KIND_ORDER,
+      asc(electronicVouchers.issuedOn),
+      asc(electronicVouchers.number),
+      asc(electronicVouchers.createdAt),
+      asc(electronicVouchers.id),
+    );
+}
+
+/** Si la factura de una venta en un ambiente deja emitir una nota de crédito desde su ficha, y cuánto queda por anular. */
+export type SaleCreditState =
+  | { state: "no_invoice" | "pending_note" | "credited" }
+  | { state: "open"; invoiceNumber: number; pointOfSale: number; creditedArsMinor: number; remainingArsMinor: number };
+
+/**
+ * Lo que la ficha de la venta deja anular con una nota de crédito de su factura en `environment`: hace falta una
+ * factura autorizada, sin una nota pendiente y con algo por anular. Lo anulado suma todas las notas de la venta en
+ * ese ambiente, como `creditNoteFor` (`src/invoicing/vouchers.ts`), que lo vuelve a mirar al emitir.
+ */
+export function saleCreditState(vouchers: readonly SaleVoucherRow[], environment: ArcaEnvironment): SaleCreditState {
+  const inEnvironment = vouchers.filter((voucher) => voucher.environment === environment);
+  const invoice = inEnvironment.find((voucher) => voucher.kind === "invoice" && voucher.status === "authorized");
+  if (!invoice || invoice.number === null) return { state: "no_invoice" };
+  const notes = inEnvironment.filter((voucher) => voucher.kind === "credit_note");
+  if (notes.some((note) => note.status === "pending")) return { state: "pending_note" };
+  const creditedArsMinor = notes.reduce((sum, note) => sum + note.amountArsMinor, 0);
+  const remainingArsMinor = invoice.amountArsMinor - creditedArsMinor;
+  if (remainingArsMinor <= 0) return { state: "credited" };
+  return {
+    state: "open",
+    invoiceNumber: invoice.number,
+    pointOfSale: invoice.pointOfSale,
+    creditedArsMinor,
+    remainingArsMinor,
+  };
 }
 
 /**

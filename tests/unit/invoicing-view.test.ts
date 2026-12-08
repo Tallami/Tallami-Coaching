@@ -10,7 +10,10 @@ import {
   pendingSince,
   toStatusView,
   type InvoicingViewData,
+  type SaleVoucherView,
+  type SaleVouchersView,
 } from "@/admin/billing/invoicing-view";
+import { SaleVouchers } from "@/admin/billing/sale-vouchers";
 import { createTestDb } from "../helpers/db";
 import { TEST_PRODUCTION_CONFIG } from "../helpers/invoicing";
 import { NOW } from "../helpers/metric-sales";
@@ -287,6 +290,95 @@ describe("the sale page", () => {
       createElement(InvoicePanel, { sale: { ...sale, status: "cancelled" }, undoAction: async () => {}, today: "2026-10-16" }),
     );
     expect(cancelled).toContain("esa se hace en ARCA");
+  });
+});
+
+describe("the vouchers on the sale page", () => {
+  const invoice: SaleVoucherView = {
+    id: "0b1f1f64-7c5c-4a43-9d4c-3f6a3a2f1b51",
+    kindLabel: "Factura C",
+    number: "00005-00000046",
+    date: "13/11/2026",
+    amount: "$ 67.500,00",
+    cae: "75157990000046",
+    isTrial: false,
+    isPending: false,
+    late: false,
+    shared: false,
+  };
+  const note: SaleVoucherView = {
+    ...invoice,
+    id: "0b1f1f64-7c5c-4a43-9d4c-3f6a3a2f1b52",
+    kindLabel: "Nota de crédito C",
+    number: "00005-00000001",
+    date: "20/11/2026",
+    amount: "$ 1.000,00",
+    cae: "75157990000001",
+    shared: true,
+  };
+  const credit = { invoice: "Factura C 00005-00000046", credited: "$ 1.000,00", creditedMinor: 100_000, remaining: "$ 66.500,00" };
+  const block = (view: Partial<SaleVouchersView> = {}) =>
+    renderToStaticMarkup(
+      createElement(SaleVouchers, {
+        saleId: "0b1f1f64-7c5c-4a43-9d4c-3f6a3a2f1b50",
+        student: "Ana Pérez",
+        view: { vouchers: [invoice], canDownload: true, credit: null, ...view },
+      }),
+    );
+
+  test("lists every voucher with its kind, number, date, amount and CAE, its PDF and the share button", () => {
+    const markup = block({ vouchers: [invoice, note] });
+
+    expect(markup).toContain("Comprobantes electrónicos");
+    for (const text of ["00005-00000046", "13/11/2026", "$ 67.500,00", "75157990000046", "Nota de crédito C", "00005-00000001"]) {
+      expect(markup).toContain(text);
+    }
+    expect(markup).toContain(`href="/admin/facturacion/comprobantes/${invoice.id}"`);
+    expect(markup).toContain('aria-label="PDF de Factura C 00005-00000046 de Ana Pérez"');
+    expect(markup).toContain("¿Compartir Factura C 00005-00000046 de Ana Pérez con el alumno?");
+    expect(markup).toContain("El alumno podrá ver y bajar este comprobante, que lleva tus datos.");
+    // La nota ya compartida lo dice y ofrece dejar de compartirla.
+    expect(markup).toContain("Compartido");
+    expect(markup).toContain('aria-label="Dejar de compartir: Nota de crédito C 00005-00000001 de Ana Pérez"');
+    expect(markup).not.toContain(">Prueba<");
+  });
+
+  test("a voucher of a test environment is marked, and sharing it warns", () => {
+    const markup = block({ vouchers: [{ ...invoice, isTrial: true }] });
+
+    expect(markup).toContain(">Prueba<");
+    expect(markup).toContain("comprobante de prueba: no vale ante ARCA");
+  });
+
+  test("a pending voucher says so, with no PDF and nothing to share", () => {
+    const markup = block({ vouchers: [{ ...invoice, isPending: true, number: null, cae: null }] });
+
+    expect(markup).toContain("Pendiente en ARCA");
+    expect(markup).not.toContain("/admin/facturacion/comprobantes/");
+    expect(markup).not.toContain("Compartir en su portal");
+  });
+
+  test("without the data of the issuer there is no PDF", () => {
+    const markup = block({ canDownload: false });
+
+    expect(markup).not.toContain("/admin/facturacion/comprobantes/");
+    expect(markup).toContain("Sin los datos del emisor no hay PDF.");
+  });
+
+  test("the credit note form asks for the amount, up to what is left, and sends the credited total it was drawn with", () => {
+    const markup = block({ credit });
+
+    expect(markup).toContain("Factura C 00005-00000046");
+    expect(markup).toContain("Ya anulado: $ 1.000,00");
+    expect(markup).toContain("Monto a anular, en pesos");
+    expect(markup).toContain("Se puede anular hasta $ 66.500,00.");
+    expect(markup).toContain('<input type="hidden" name="credited" value="100000"/>');
+    expect(markup).toContain('aria-label="Emitir nota de crédito: Factura C 00005-00000046 de Ana Pérez"');
+    expect(block()).not.toContain("Monto a anular");
+  });
+
+  test("a sale without vouchers has no block", () => {
+    expect(block({ vouchers: [] })).toBe("");
   });
 });
 

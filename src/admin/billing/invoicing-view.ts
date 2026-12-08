@@ -1,5 +1,6 @@
-// Lo que muestran las secciones de comprobantes de Facturación (estado, "Para revisar" y comprobantes emitidos),
-// con los textos ya escritos: la página lee de la base con `loadInvoicingView` y los componentes solo dibujan.
+// Lo que muestran las secciones de comprobantes de Facturación (estado, "Para revisar" y comprobantes emitidos) y
+// los comprobantes de la ficha de cada venta, con los textos ya escritos: las páginas leen de la base con
+// `loadInvoicingView` y `loadSaleVouchersView`, y los componentes solo dibujan.
 // Todo lo que cruza hacia el navegador son textos, números y booleanos: nada de la configuración (ni el CUIT, ni
 // el certificado) sale de acá. Del estado solo se ve el ambiente y el punto de venta.
 
@@ -18,7 +19,10 @@ import {
   listCreditsDue,
   listIssuedVouchers,
   listPendingVouchers,
+  listSaleVouchers,
+  saleCreditState,
   type CreditCause,
+  type SaleVoucherRow,
 } from "./review-data";
 
 export type StatusView =
@@ -80,6 +84,42 @@ export interface IssuedVoucherView {
   isTrial: boolean;
   late: boolean;
   shared: boolean;
+}
+
+/** Un comprobante en la ficha de su venta. */
+export interface SaleVoucherView {
+  id: string;
+  kindLabel: string;
+  /** "00005-00000046"; `null` mientras ARCA no lo autoriza. */
+  number: string | null;
+  date: string;
+  amount: string;
+  cae: string | null;
+  /** Un comprobante de prueba (homologación o local): no es de verdad. */
+  isTrial: boolean;
+  /** ARCA todavía no lo autorizó: no tiene PDF ni se comparte. */
+  isPending: boolean;
+  late: boolean;
+  shared: boolean;
+}
+
+/** Lo que muestra el formulario de la nota de crédito de la ficha: de qué factura, cuánto se anuló y cuánto queda. */
+export interface SaleCreditView {
+  /** "Factura C 00005-00000046". */
+  invoice: string;
+  credited: string;
+  /** Lo que anulan las notas de esa factura, en centavos: el formulario lo manda de vuelta para no emitir dos veces. */
+  creditedMinor: number;
+  remaining: string;
+}
+
+/** Los comprobantes de una venta, como los muestra su ficha. */
+export interface SaleVouchersView {
+  vouchers: SaleVoucherView[];
+  /** Los PDF necesitan los datos del emisor: con la facturación apagada no hay cómo armarlos. */
+  canDownload: boolean;
+  /** El formulario de la nota de crédito, si la factura del ambiente de ahora deja anular algo; si no, `null`. */
+  credit: SaleCreditView | null;
 }
 
 export interface InvoicingViewData {
@@ -181,5 +221,44 @@ export async function loadInvoicingView(db: Db, setup: InvoicingSetup, now: Date
       shared: row.sharedAt !== null,
     })),
     issuableCount: issuable.total,
+  };
+}
+
+function toSaleVoucherView(row: SaleVoucherRow): SaleVoucherView {
+  const isPending = row.status !== "authorized";
+  return {
+    id: row.id,
+    kindLabel: VOUCHER_KIND_LABELS[row.kind],
+    number: isPending || row.number === null ? null : formatVoucherNumber(row.pointOfSale, row.number),
+    date: formatDay(row.issuedOn),
+    amount: formatMoney(row.amountArsMinor, "ARS"),
+    cae: isPending ? null : row.cae,
+    isTrial: row.environment !== "produccion",
+    isPending,
+    late: row.late,
+    shared: row.sharedAt !== null,
+  };
+}
+
+/**
+ * Los comprobantes de la venta para su ficha: todos, de todos los ambientes y sin el tope de la lista de emitidos,
+ * con su PDF si la facturación está encendida, y el formulario de la nota de crédito si la factura del ambiente de
+ * ahora deja anular algo. Como el resto de esta vista, nada de la configuración (ni el CUIT ni el emisor) sale de acá.
+ */
+export async function loadSaleVouchersView(db: Db, saleId: string, setup: InvoicingSetup): Promise<SaleVouchersView> {
+  const rows = await listSaleVouchers(db, saleId);
+  const credit = setup.on ? saleCreditState(rows, setup.config.environment) : null;
+  return {
+    vouchers: rows.map(toSaleVoucherView),
+    canDownload: setup.on,
+    credit:
+      credit?.state === "open"
+        ? {
+            invoice: `${VOUCHER_KIND_LABELS.invoice} ${formatVoucherNumber(credit.pointOfSale, credit.invoiceNumber)}`,
+            credited: formatMoney(credit.creditedArsMinor, "ARS"),
+            creditedMinor: credit.creditedArsMinor,
+            remaining: formatMoney(credit.remainingArsMinor, "ARS"),
+          }
+        : null,
   };
 }

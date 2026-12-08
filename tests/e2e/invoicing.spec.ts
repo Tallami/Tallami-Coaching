@@ -785,6 +785,80 @@ test("a voucher is shared from the list: the student sees Factura and downloads 
   }
 });
 
+test("a sale's page lists its vouchers: the PDF downloads and the share works from there, and a credit note goes out for the amount written", async ({
+  page,
+  browser,
+}) => {
+  const { student, saleId } = await buyVodReview(page);
+  const name = studentName(student);
+  const panel = await openPanel(browser);
+  try {
+    const number = await invoiceNumberOf(panel.page, page.request, saleId);
+
+    // La venta se abre desde la lista de Ventas: su ficha tiene todos sus comprobantes, sin el tope de Facturación.
+    await panel.page.goto(`/admin/ventas?q=${encodeURIComponent(name)}`);
+    await panel.page.getByRole("row").filter({ hasText: name }).getByRole("link", { name }).click();
+    await expect(panel.page).toHaveURL(new RegExp(`/admin/ventas/${saleId}$`));
+    const block = panel.page.getByTestId("sale-vouchers");
+    const invoice = block.getByTestId("sale-voucher").filter({ hasText: formatted(number) });
+    await expect(invoice).toContainText("Factura C");
+    await expect(invoice).toContainText(/CAE \d+/);
+    await expect(invoice).toContainText(formatMoney(VOD_ARS_MINOR, "ARS"));
+    // El ARCA de los e2e es el de prueba (`local`): el comprobante lo dice.
+    await expect(invoice.getByText("Prueba", { exact: true })).toBeVisible();
+    await expect(block).not.toContainText(ARCA_TEST_CUIT);
+
+    // El PDF baja desde la ficha.
+    const pdfHref = (await invoice.getByRole("link", { name: /^PDF de Factura C/ }).getAttribute("href")) ?? "";
+    const adminPdf = await fetchPdf(panel.page.request, pdfHref);
+    expect(adminPdf.response.headers()["content-type"]).toContain("application/pdf");
+    expect(adminPdf.bytes?.subarray(0, 4).toString("latin1")).toBe("%PDF");
+
+    // Compartir desde la ficha, con el mismo diálogo (y el aviso de prueba): el alumno ve "Factura" en su compra.
+    await invoice.getByRole("button", { name: /^Compartir en su portal/ }).click();
+    const dialog = panel.page.getByRole("dialog", { name: /^¿Compartir Factura C \d{5}-\d{8} de .* con el alumno\?$/ });
+    await expect(dialog).toContainText("comprobante de prueba");
+    await dialog.getByRole("button", { name: "Compartir", exact: true }).click();
+    await expect(feedback(panel.page, "lo ve y lo puede bajar")).toBeVisible();
+    await expect(invoice.getByTestId("shared-badge")).toBeVisible();
+    await page.goto("/es/portal");
+    await expect(page.getByRole("main").getByRole("link", { name: /^Factura/ })).toHaveCount(1);
+
+    await invoice.getByRole("button", { name: /^Dejar de compartir/ }).click();
+    await expect(feedback(panel.page, "ya no lo ve")).toBeVisible();
+    await expect(invoice.getByTestId("shared-badge")).toHaveCount(0);
+
+    // La nota de crédito de la ficha pide el monto y sale por exactamente eso, asociada a la factura.
+    const amountField = block.getByLabel("Monto a anular, en pesos");
+    const issue = block.getByRole("button", { name: /^Emitir nota de crédito/ });
+    await expect(block).toContainText(`Se puede anular hasta ${formatMoney(VOD_ARS_MINOR, "ARS")}.`);
+    await issue.click();
+    await expect(block.getByText("Escribí cuánto se devolvió, en pesos.")).toBeVisible();
+    expect(await creditNotesOf(page.request, number)).toEqual([]);
+    await amountField.fill("2.000,25");
+    await issue.click();
+    await expect(
+      feedback(panel.page, /Nota de crédito C \d{5}-\d{8} emitida por \$ 2\.000,25\.|Nota de crédito C pendiente en ARCA/),
+    ).toBeVisible();
+    // Si otro cobro tenía el turno, la nota quedó pendiente: la tarea diaria (como el cron) la emite.
+    await waitForCreditNotes(page.request, number, 1);
+    expect(await creditNotesOf(page.request, number)).toMatchObject([
+      { amountArsMinor: 200_025, associated: { kind: "invoice", number } },
+    ]);
+
+    // La ficha muestra la nota, y el formulario sigue con lo que queda por anular.
+    const remaining = `Se puede anular hasta ${formatMoney(VOD_ARS_MINOR - 200_025, "ARS")}.`;
+    await expect(async () => {
+      await panel.page.reload();
+      await expect(block.getByTestId("sale-voucher").filter({ hasText: "Nota de crédito C" })).toHaveCount(1, { timeout: 2_000 });
+      await expect(block).toContainText(remaining, { timeout: 2_000 });
+    }).toPass({ timeout: 30_000 });
+    await expectAccessible(panel.page, "la ficha de la venta con sus comprobantes");
+  } finally {
+    await panel.context.close();
+  }
+});
+
 test("a chargeback Tallami does not need a credit note for leaves the list with a confirmation, issues nothing and does not come back", async ({
   page,
   browser,
