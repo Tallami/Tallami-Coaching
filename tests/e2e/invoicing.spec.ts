@@ -7,6 +7,7 @@ import { ARCA_TEST_CUIT, CRON_TEST_SECRET } from "../helpers/admin-server";
 import {
   MOCK_MERCADOPAGO_URL,
   SERVICE_CASES,
+  type PaymentChoice,
   changePayment,
   choosePayment,
   emailsOf,
@@ -42,6 +43,8 @@ const [VOD] = SERVICE_CASES;
 /** Los pesos por dólar de todos los e2e (`ensureSharedRate`). */
 const PESOS_PER_DOLLAR = 1500;
 const CENTS_PER_PESO = 100;
+/** Hace cuántos días se cobra la venta más vieja que todavía está en término (los 10 días de ARCA). */
+const OLDEST_IN_TERM_DAYS_AGO = 10;
 /** Lo que cobra el pedido del VOD review, en centavos de peso. */
 const VOD_ARS_MINOR = Number(VOD.unitPrice) * CENTS_PER_PESO;
 /** "00005-00000046": el punto de venta y el número de la factura, como lo muestra la venta. */
@@ -182,7 +185,11 @@ async function proLinkPath(panel: Page, team: string, dollars: string): Promise<
 }
 
 /** Un alumno nuevo paga el link de la Temporada Pro y vuelve al portal. Devuelve el alumno y la venta. */
-async function payProLink(browser: Browser, path: string): Promise<{ student: string; saleId: string }> {
+async function payProLink(
+  browser: Browser,
+  path: string,
+  choice: PaymentChoice = "Aprobar",
+): Promise<{ student: string; saleId: string }> {
   const { context, page } = await newStudentBrowser(browser);
   try {
     const student = uniqueProviderStudent();
@@ -190,7 +197,7 @@ async function payProLink(browser: Browser, path: string): Promise<{ student: st
     await page.goto(path);
     await expect(page.getByRole("heading", { level: 1, name: "Temporada Pro" })).toBeVisible();
     await tickAndPay(page);
-    await choosePayment(page, "Aprobar");
+    await choosePayment(page, choice);
     return { student, saleId: await saleIdOnPortal(page) };
   } finally {
     await context.close();
@@ -333,6 +340,38 @@ test("with ARCA answering with an error, the payment, the sale and the email hap
     expect(await vouchersOfAmount(page.request, amount)).toHaveLength(1);
 
     await expectNoInvoiceInEmails(page.request, student);
+  } finally {
+    await panel.context.close();
+  }
+});
+
+test("a test payment (live_mode false) is saved as «No requiere factura»: ARCA gets nothing for it, not even from the daily task", async ({
+  page,
+  browser,
+}) => {
+  // Un link de Temporada Pro por un monto al azar: su importe en pesos es solo de este test.
+  const dollars = 3000 + Math.floor(Math.random() * 3000);
+  const amount = dollars * PESOS_PER_DOLLAR * CENTS_PER_PESO;
+  const team = `Equipo ${randomUUID().slice(0, 8)}`;
+  const panel = await openPanel(browser);
+  try {
+    await applyAsTeam(page, team);
+    const path = await proLinkPath(panel.page, team, String(dollars));
+
+    const { saleId } = await payProLink(browser, path, "Aprobar (prueba)");
+
+    // La venta existe, cobrada, y el panel dice que no requiere factura.
+    const text = await invoicePanelOf(panel.page, saleId);
+    expect(text).toContain("No requiere");
+    expect(text).not.toContain("Facturada");
+    expect(text).not.toContain("Sin facturar");
+
+    // La tarea diaria (con su recuperación de los últimos 10 días) tampoco la factura: ARCA no recibió nada por ese importe.
+    await runDailyTask(page.request);
+    await runDailyTask(page.request);
+    expect(await vouchersOfAmount(page.request, amount)).toEqual([]);
+    expect(await refusalsOf(page.request, amount)).toBe(0);
+    expect(await invoicePanelOf(panel.page, saleId)).toContain("No requiere");
   } finally {
     await panel.context.close();
   }
@@ -528,7 +567,10 @@ test("a collected sale of a student from Argentina gets its Factura C from the l
   })();
   const { panel } = brazilian;
   try {
-    await createSale(panel.page, { student: argentine });
+    // Cobrada hace 10 días, el último día en término: ninguna otra venta en término sin factura (del servidor
+    // compartido, de ayer o de una corrida que cruzó la medianoche) puede ser más vieja, así que el botón de esta
+    // fila no se frena nombrando otra.
+    await createSale(panel.page, { student: argentine, paidOn: addDays(todayInArgentina(), -OLDEST_IN_TERM_DAYS_AGO) });
     await createSaleForExisting(panel.page, { student: brazilian.name });
     await openBilling(panel.page);
     const list = panel.page.getByTestId("uninvoiced");
@@ -584,15 +626,16 @@ test("a collected sale of a student from Argentina gets its Factura C from the l
 test("Emitir factura C of a sale issues nothing while an older sale of the last 10 days has no invoice, and names it", async ({
   browser,
 }) => {
-  // Va después del test de arriba: una venta de ayer sin factura frena el botón de cualquier venta de hoy, así que
-  // al final se marcan las dos como «No requiere factura».
+  // Las dos ventas se cobran hace 9 y 8 días: más viejas que cualquier venta de otro test del servidor compartido
+  // (las que cargan los demás son de hoy), y lejos del borde de los 10 días aunque la corrida cruce la medianoche.
+  // Al final se marcan como «No requiere factura» para no frenar el botón de otras.
   const older = uniqueName("Olivia anterior");
   const newer = uniqueName("Nico posterior");
-  const yesterday = addDays(todayInArgentina(), -1);
+  const olderDay = addDays(todayInArgentina(), -9);
   const panel = await openPanel(browser);
   try {
-    await createSale(panel.page, { student: older, paidOn: yesterday });
-    await createSale(panel.page, { student: newer });
+    await createSale(panel.page, { student: older, paidOn: olderDay });
+    await createSale(panel.page, { student: newer, paidOn: addDays(todayInArgentina(), -8) });
     await openBilling(panel.page);
     const list = panel.page.getByTestId("uninvoiced");
     const rowOf = (student: string) => list.getByRole("row").filter({ hasText: student });
@@ -601,7 +644,7 @@ test("Emitir factura C of a sale issues nothing while an older sale of the last 
 
     // No emite la de hoy ni la de ayer: dice cuál va primero, con su día, y ofrece "Emitir todas".
     const refusal = feedback(panel.page, /^Primero emití/);
-    await expect(refusal).toContainText(`${older} (${yesterday.slice(8, 10)}/${yesterday.slice(5, 7)})`);
+    await expect(refusal).toContainText(`${older} (${olderDay.slice(8, 10)}/${olderDay.slice(5, 7)})`);
     await expect(refusal).toContainText("o usá «Emitir todas».");
     await expect(rowOf(newer)).toHaveCount(1);
     await expect(rowOf(older)).toHaveCount(1);

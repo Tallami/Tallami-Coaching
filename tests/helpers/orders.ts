@@ -50,6 +50,7 @@ export function testPayment(orderId: string | null, overrides: Partial<ProviderP
     amountMinor: ORDER_ARS_MINOR,
     currency: "ARS",
     approvedAt: PAYMENT_APPROVED_AT,
+    liveMode: true,
     ...overrides,
   };
 }

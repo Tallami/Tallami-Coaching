@@ -219,6 +219,8 @@ interface CreditFormProps {
   subject: string;
   remaining: string;
   creditedMinor: number;
+  /** La factura que muestra el formulario, si hay que mandarla de vuelta (la ficha de una venta). */
+  invoiceId?: string;
 }
 
 /** El formulario del reembolso parcial de «Notas de crédito por emitir». */
@@ -226,8 +228,11 @@ export function PartialCreditForm({ saleId, ...form }: CreditFormProps) {
   return <CreditAmountForm {...form} send={(formData) => issueCreditNoteAction(saleId, formData)} />;
 }
 
-/** El formulario de la nota de crédito de la ficha de una venta: por cualquier monto hasta lo que queda por anular. */
-export function SaleCreditForm({ saleId, ...form }: CreditFormProps) {
+/**
+ * El formulario de la nota de crédito de la ficha de una venta: por cualquier monto hasta lo que queda por anular.
+ * Manda también la factura que mostraba: si ya es otra, el servidor no emite nada.
+ */
+export function SaleCreditForm({ saleId, ...form }: CreditFormProps & { invoiceId: string }) {
   return <CreditAmountForm {...form} send={(formData) => issueSaleCreditNoteAction(saleId, formData)} />;
 }
 
@@ -240,6 +245,7 @@ function CreditAmountForm({
   subject,
   remaining,
   creditedMinor,
+  invoiceId,
   send,
 }: Omit<CreditFormProps, "saleId"> & { send: (formData: FormData) => Promise<PanelOutcome> }) {
   const { run, isBusy } = useFeedback();
@@ -261,6 +267,7 @@ function CreditAmountForm({
   return (
     <form onSubmit={submit} noValidate aria-label={`Nota de crédito de ${subject}`} className="flex flex-col items-start gap-3">
       <input type="hidden" name="credited" value={creditedMinor} />
+      {invoiceId === undefined ? null : <input type="hidden" name="invoiceId" value={invoiceId} />}
       <Field id={fieldId} label="Monto a anular, en pesos" hint={`Se puede anular hasta ${remaining}.`} error={error} className="w-64">
         {(control) => (
           <Input

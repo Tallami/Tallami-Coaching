@@ -5,6 +5,8 @@ import { addDays } from "@/admin/metrics/period";
 import type { Db } from "@/db/client";
 import { customers, deliveries, orders, portalAccounts, sales } from "@/db/schema";
 import type { EmailMessage } from "@/email/send";
+import { issueAllManualInvoices, issueManualInvoice } from "@/admin/billing/voucher-actions";
+import { invoicingAfterPayment, invoicingAfterSaleChange } from "@/invoicing/after-payment";
 import type { InvoicingSetup } from "@/invoicing/config";
 import { runDailyJobs } from "@/invoicing/daily";
 import {
@@ -14,7 +16,7 @@ import {
   UNUSED_REMINDER_DAYS,
   listUnusedPurchases,
 } from "@/invoicing/unused";
-import { invoiceSale } from "@/invoicing/vouchers";
+import { invoiceSale, retryPendingVouchers } from "@/invoicing/vouchers";
 import { SITE_URL } from "@/lib/site-url";
 import { applyProviderPayment, type ApplyOutcome } from "@/payments/apply";
 import * as policy from "@/payments/policy";
@@ -408,6 +410,81 @@ describe("runDailyJobs: web sales left without an invoice", () => {
     expect(await runDailyJobs(db, ISSUE_NOW, { setup: OFF, issuer })).toEqual({ retried: 0, reminders: 0 });
 
     expect(await vouchersOf(db, saleId)).toEqual([]);
+  });
+});
+
+describe("a test payment (live_mode false) never gets a voucher, whatever the configuration does later", () => {
+  const HOMOLOGATION: InvoicingSetup = { on: true, config: TEST_INVOICING_CONFIG };
+
+  /** Una venta de la web que nace de un pago de prueba, cobrada hoy, y otra real al lado para contrastar. */
+  async function testAndRealSales() {
+    const [testOrder, realOrder] = [await insertTestOrder(db), await insertTestOrder(db)];
+    const testOutcome = await applyProviderPayment(
+      db,
+      "mercadopago",
+      testPayment(testOrder.id, { providerPaymentId: "2000", approvedAt: ISSUE_NOW, liveMode: false }),
+      ISSUE_NOW,
+    );
+    const realOutcome = await applyProviderPayment(
+      db,
+      "mercadopago",
+      testPayment(realOrder.id, { providerPaymentId: "2001", approvedAt: ISSUE_NOW }),
+      ISSUE_NOW,
+    );
+    return { testId: saleIdOf(testOutcome), realId: saleIdOf(realOutcome), testOutcome };
+  }
+
+  test("not after the payment, not in the daily task, not in the retry, in homologación or later in production", async () => {
+    const { testId, realId, testOutcome } = await testAndRealSales();
+    expect(await saleRow(db, testId)).toMatchObject({ invoiceStatus: "not_required" });
+    const config = TEST_PRODUCTION_CONFIG;
+
+    await invoicingAfterPayment(db, testOutcome, { setup: HOMOLOGATION, issuer });
+    await runDailyJobs(db, ISSUE_NOW, { setup: HOMOLOGATION, issuer });
+    // Pasa a producción dentro de los 10 días: la recuperación diaria y el reintento ya miran este ambiente.
+    await runDailyJobs(db, ISSUE_NOW, { setup: SETUP, issuer });
+    await retryPendingVouchers(db, issuer, config, ISSUE_NOW);
+
+    expect(await vouchersOf(db, testId)).toEqual([]);
+    expect(await saleRow(db, testId)).toMatchObject({ invoiceStatus: "not_required" });
+    // La real sí se factura, una vez por ambiente; la de prueba, nunca.
+    expect((await vouchersOf(db, realId)).map((row) => row.environment).sort()).toEqual(["homologacion", "produccion"]);
+    expect(issuer.authorizeCalls).toHaveLength(2);
+  });
+
+  test("not by hand: «Emitir factura C», «Emitir todas» and the library function leave it alone", async () => {
+    const order = await insertTestOrder(db);
+    const testId = saleIdOf(
+      await applyProviderPayment(
+        db,
+        "mercadopago",
+        testPayment(order.id, { approvedAt: ISSUE_NOW, liveMode: false }),
+        ISSUE_NOW,
+      ),
+    );
+    const emitter = { config: TEST_PRODUCTION_CONFIG, issuer };
+
+    const one = await issueManualInvoice(db, emitter, testId, ISSUE_NOW);
+    const all = await issueAllManualInvoices(db, emitter, ISSUE_NOW);
+    const direct = await invoiceSale(db, issuer, TEST_PRODUCTION_CONFIG, testId, ISSUE_NOW);
+
+    expect(one.tone).toBe("error");
+    expect(all).toMatchObject({ tone: "ok", message: "No hay ventas para facturar con Factura C." });
+    expect(direct).toBeNull();
+    expect(await vouchersOf(db, testId)).toEqual([]);
+    expect(issuer.authorizeCalls).toEqual([]);
+  });
+
+  test("moving it to «Cancelada» or «Reembolsada» emits no credit note, not even from the daily task", async () => {
+    const { testId } = await testAndRealSales();
+
+    await db.update(sales).set({ status: "cancelled" }).where(eq(sales.id, testId));
+    await invoicingAfterSaleChange(db, testId, "paid", "cancelled", { setup: SETUP, issuer });
+    await runDailyJobs(db, ISSUE_NOW, { setup: SETUP, issuer });
+    await retryPendingVouchers(db, issuer, TEST_PRODUCTION_CONFIG, ISSUE_NOW);
+
+    expect(await vouchersOf(db, testId)).toEqual([]);
+    expect(await creditNotesOf(db, testId)).toEqual([]);
   });
 });
 

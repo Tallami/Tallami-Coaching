@@ -13,7 +13,8 @@
 //
 // Lo que ve el comprador:
 //
-//   GET  /pay/:id                La pantalla de pago: botones Aprobar, Rechazar y "Aprobar sin aviso".
+//   GET  /pay/:id                La pantalla de pago: botones Aprobar, Rechazar, "Aprobar sin aviso" y "Aprobar
+//                                (prueba)", que crea un pago con `live_mode: false` (todos los demás, `true`).
 //   POST /pay/:id/:choice        Crea el pago, manda el aviso **firmado** a
 //                                `{APP_BASE}/api/payments/mercadopago?data.id=…&type=payment` (salvo
 //                                "Aprobar sin aviso") y vuelve (303) a `back_urls` con `payment_id` y `status`.
@@ -69,6 +70,8 @@ const CHOICES = {
   approve: { status: "approved", detail: "accredited", back: "success", notifies: true },
   reject: { status: "rejected", detail: "cc_rejected_other_reason", back: "failure", notifies: true },
   "approve-silent": { status: "approved", detail: "accredited", back: "success", notifies: false },
+  // Un pago de prueba: igual que el aprobado, pero la API lo devuelve con `live_mode: false`.
+  "approve-test": { status: "approved", detail: "accredited", back: "success", notifies: true, liveMode: false },
 };
 
 /** Preferencias recibidas: id → cuerpo. */
@@ -167,6 +170,7 @@ function payPage(response, id) {
 ${button("approve", "Aprobar")}
 ${button("reject", "Rechazar")}
 ${button("approve-silent", "Aprobar sin aviso")}
+${button("approve-test", "Aprobar (prueba)")}
 </body></html>`,
     { "Content-Type": "text/html; charset=utf-8" },
   );
@@ -211,6 +215,8 @@ async function choose(response, id, choiceName) {
     currency_id: item.currency_id,
     date_created: now,
     date_approved: choice.status === "approved" ? now : null,
+    // Como la API de verdad: `true` en producción y `false` en pruebas.
+    live_mode: choice.liveMode ?? true,
   });
   if (choice.notifies) await notify(paymentId);
 

@@ -614,3 +614,53 @@ describe("applyProviderPayment: a chargeback", () => {
     expect(await orderRow(order.id)).toMatchObject({ status: "charged_back", saleId: rows[0].id });
   });
 });
+
+describe("applyProviderPayment: a test payment (live_mode false) never needs an invoice", () => {
+  const TEST_NOTE = "Pago de prueba de Mercado Pago: no se factura.";
+  const BORN_FROM: Array<[PaymentStatus, "paid" | "refunded"]> = [
+    ["approved", "paid"],
+    ["refunded", "refunded"],
+    ["partially_refunded", "paid"],
+    ["in_mediation", "paid"],
+    ["charged_back", "refunded"],
+  ];
+
+  test.each(BORN_FROM)("the sale born from a %s notice is saved as «no requiere factura», with a note", async (status, saleStatus) => {
+    const order = await insertTestOrder(db);
+
+    await apply(order, status, { liveMode: false });
+
+    const [sale] = await db.select().from(sales);
+    expect(sale).toMatchObject({ status: saleStatus, invoiceStatus: "not_required" });
+    expect(sale.notes).toContain(TEST_NOTE);
+  });
+
+  test("a real payment (true) keeps the invoice pending, with no test note", async () => {
+    const order = await insertTestOrder(db);
+
+    await apply(order, "approved", { liveMode: true });
+
+    const [sale] = await db.select().from(sales);
+    expect(sale.invoiceStatus).toBe("pending");
+    expect(sale.notes ?? "").not.toContain(TEST_NOTE);
+  });
+
+  test("keeps the partial refund line next to the test note", async () => {
+    const order = await insertTestOrder(db);
+
+    await apply(order, "partially_refunded", { liveMode: false });
+
+    const [sale] = await db.select().from(sales);
+    expect(sale.notes).toContain(TEST_NOTE);
+    expect(sale.notes).toContain("Reembolso parcial en");
+  });
+
+  test("a later refund of a test sale leaves it as «no requiere factura»", async () => {
+    const order = await insertTestOrder(db);
+    await apply(order, "approved", { liveMode: false });
+
+    await apply(order, "refunded", { liveMode: false });
+
+    expect(await db.select().from(sales)).toMatchObject([{ status: "refunded", invoiceStatus: "not_required" }]);
+  });
+});

@@ -12,7 +12,7 @@ import {
 } from "@/app/admin/facturacion/comprobantes-actions";
 import { getDb, type Db } from "@/db/client";
 import { createTestDb } from "../helpers/db";
-import { TEST_CERT_PEM, TEST_KEY_PEM, insertCollectedSale, saleRow } from "../helpers/invoicing";
+import { insertCollectedSale, saleRow } from "../helpers/invoicing";
 
 // Las acciones del panel sobre los comprobantes: cada una pide la sesión antes de tocar nada, y con la facturación
 // apagada dicen qué falta (nombres de variables, nunca valores) en vez de tirar un error. Lo que hacen con ARCA
@@ -99,33 +99,6 @@ describe("with the automatic invoicing off", () => {
 
     await issueManualInvoiceAction(saleId);
 
-    expect((await saleRow(db, saleId)).invoiceStatus).toBe("pending");
-  });
-
-  test("with Mercado Pago test credentials and ARCA in production they say why, never the token, and touch no sale", async () => {
-    const token = "TEST-1111111111111111-120800-0123456789abcdef-111111111";
-    const production: Record<string, string> = {
-      ARCA_ENVIRONMENT: "produccion",
-      ARCA_CUIT: "20111111112",
-      ARCA_POINT_OF_SALE: "5",
-      ARCA_CERT: TEST_CERT_PEM,
-      ARCA_KEY: TEST_KEY_PEM,
-      ARCA_ISSUER_NAME: "Emisor",
-      ARCA_ISSUER_ADDRESS: "Calle 1",
-      ARCA_ISSUER_GROSS_INCOME: "901",
-      ARCA_ISSUER_ACTIVITY_START: "2024-03-01",
-      MERCADOPAGO_ACCESS_TOKEN: token,
-    };
-    for (const [name, value] of Object.entries(production)) vi.stubEnv(name, value);
-    const saleId = await insertCollectedSale(db);
-
-    const outcome = await issueManualInvoiceAction(saleId);
-
-    expect(outcome).toEqual({
-      tone: "error",
-      message: "La facturación automática está apagada. Mercado Pago está con credenciales de prueba: no se emiten facturas reales.",
-    });
-    expect(outcome.message).not.toContain(token);
     expect((await saleRow(db, saleId)).invoiceStatus).toBe("pending");
   });
 

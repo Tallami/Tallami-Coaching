@@ -81,10 +81,10 @@ const warn = (message: string): PanelOutcome => ({ tone: "warn", message });
 const refused = (message: string, fieldErrors?: Record<string, string>): PanelOutcome =>
   fieldErrors ? { tone: "error", message, fieldErrors } : { tone: "error", message };
 
-/** El aviso de la facturación apagada: los nombres (nunca los valores) de lo que falta y, si lo hay, el motivo. */
-export function invoicingOffMessage(setup: { missing: readonly string[]; reason?: string }): string {
+/** El aviso de la facturación apagada: los nombres (nunca los valores) de lo que falta. */
+export function invoicingOffMessage(setup: { missing: readonly string[] }): string {
   const missing = setup.missing.length > 0 ? `: faltan ${setup.missing.join(", ")}` : "";
-  return `La facturación automática está apagada${missing}.${setup.reason ? ` ${setup.reason}.` : ""}`;
+  return `La facturación automática está apagada${missing}.`;
 }
 
 function plural(count: number, one: string, many: string): string {
@@ -349,8 +349,9 @@ const SALE_CREDIT_REFUSALS = {
  * "Emitir nota de crédito" de la ficha de una venta: una Nota de Crédito C de su factura autorizada en el ambiente de
  * ahora, por el monto escrito (en pesos, obligatorio), hasta lo que queda por anular. Sirve para lo que «Notas de
  * crédito por emitir» ya no muestra, como un segundo reembolso parcial del mismo pago. `expectedCredited` es lo que
- * anulaban las notas de esa factura cuando se dibujó el formulario: sin él, o si ya no es lo que anulan, no se emite
- * nada; y se vuelve a comparar adentro de la transacción que arma la nota (`creditSale`), con la factura bloqueada.
+ * anulaban las notas de esa factura cuando se dibujó el formulario, y `expectedInvoiceId` la factura que mostraba: sin
+ * alguno de los dos, o si ya no son los de ahora, no se emite nada; y se vuelven a comparar adentro de la transacción
+ * que arma la nota (`creditSale`), con la factura bloqueada.
  */
 export async function issueSaleCreditNote(
   db: Db,
@@ -358,14 +359,18 @@ export async function issueSaleCreditNote(
   saleId: string,
   amountText: string,
   expectedCredited: number | undefined,
+  expectedInvoiceId: string | undefined,
   now: Date = new Date(),
 ): Promise<PanelOutcome> {
   if (!isUuid(saleId)) return refused(NOT_FOUND);
   if (!isCreditedTotal(expectedCredited)) return refused(STALE_FORM);
+  if (expectedInvoiceId === undefined || !isUuid(expectedInvoiceId)) return refused(STALE_FORM);
   const id = saleId.toLowerCase();
   const credit = saleCreditState(await listSaleVouchers(db, id), emitter.config.environment);
   if (credit.state !== "open") return refused(SALE_CREDIT_REFUSALS[credit.state]);
-  if (credit.creditedArsMinor !== expectedCredited) return refused(STALE_FORM);
+  if (credit.creditedArsMinor !== expectedCredited || credit.invoiceId !== expectedInvoiceId.toLowerCase()) {
+    return refused(STALE_FORM);
+  }
   const amount = creditAmount(amountText, { cause: "partial", remainingArsMinor: credit.remainingArsMinor });
   if ("error" in amount) return refused("Revisá el monto.", { amount: amount.error });
   const row = await creditSale(
@@ -373,7 +378,11 @@ export async function issueSaleCreditNote(
     emitter.issuer,
     emitter.config,
     id,
-    { amountArsMinor: amount.amountArsMinor, expectedCreditedArsMinor: expectedCredited },
+    {
+      amountArsMinor: amount.amountArsMinor,
+      expectedCreditedArsMinor: expectedCredited,
+      expectedInvoiceId: credit.invoiceId,
+    },
     now,
   );
   return creditNoteOutcome(row, emitter.config);

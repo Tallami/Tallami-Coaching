@@ -80,18 +80,11 @@ describe("the status of the automatic invoicing", () => {
     expect(markup).toContain("Marcar como facturadas");
   });
 
-  test("off because Mercado Pago has test credentials with ARCA in production: says why, without asking for variables", () => {
-    const reason = "Mercado Pago está con credenciales de prueba: no se emiten facturas reales";
-    const markup = render(emptyView({ status: toStatusView({ on: false, missing: [], reason }) }));
-    const both = render(emptyView({ status: toStatusView({ on: false, missing: ["ARCA_CERT"], reason }) }));
+  test("the off card never talks about Mercado Pago credentials: a test payment is told apart by the payment itself", () => {
+    const markup = render(emptyView({ status: toStatusView({ on: false, missing: ["ARCA_CERT"] }) }));
 
-    expect(markup).toContain(">Facturación automática: apagada<");
-    expect(markup).not.toContain("faltan");
-    expect(markup).toContain(`${reason}.`);
-    expect(markup).toContain("credenciales de producción de Mercado Pago");
-    expect(markup).not.toContain("Reintentar pendientes");
-    expect(both).toContain(">Facturación automática: apagada (faltan ARCA_CERT)<");
-    expect(both).toContain(`${reason}.`);
+    expect(markup).toContain(">Facturación automática: apagada (faltan ARCA_CERT)<");
+    expect(markup).not.toContain("credenciales");
   });
 
   test("without CRON_SECRET it says the daily task is off, what that stops and what still runs, by its name only", () => {
@@ -342,7 +335,7 @@ describe("the vouchers on the sale page", () => {
     cae: "75157990000001",
     shared: true,
   };
-  const credit = { invoice: "Factura C 00005-00000046", credited: "$ 1.000,00", creditedMinor: 100_000, remaining: "$ 66.500,00" };
+  const credit = { invoiceId: invoice.id, invoice: "Factura C 00005-00000046", credited: "$ 1.000,00", creditedMinor: 100_000, remaining: "$ 66.500,00" };
   const block = (view: Partial<SaleVouchersView> = {}) =>
     renderToStaticMarkup(
       createElement(SaleVouchers, {
@@ -399,6 +392,7 @@ describe("the vouchers on the sale page", () => {
     expect(markup).toContain("Monto a anular, en pesos");
     expect(markup).toContain("Se puede anular hasta $ 66.500,00.");
     expect(markup).toContain('<input type="hidden" name="credited" value="100000"/>');
+    expect(markup).toContain(`<input type="hidden" name="invoiceId" value="${invoice.id}"/>`);
     expect(markup).toContain('aria-label="Emitir nota de crédito: Factura C 00005-00000046 de Ana Pérez"');
     expect(block()).not.toContain("Monto a anular");
   });

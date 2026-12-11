@@ -52,6 +52,8 @@ interface Application {
 const ORDER_CURRENCY = "ARS";
 /** Lo que un cobro en pesos guarda como "pesos por unidad de la moneda cobrada". */
 const ARS_PER_ARS = "1.0000";
+/** La nota de una venta que nace de un pago de prueba (`live_mode: false`): queda «No requiere factura». */
+const TEST_PAYMENT_NOTE = "Pago de prueba de Mercado Pago: no se factura.";
 /** País de quien paga en pesos con una cuenta argentina; Tallami lo puede corregir. */
 const BUYER_COUNTRY = "AR";
 
@@ -173,6 +175,9 @@ async function createSale(
   notes: string | null = null,
 ): Promise<string> {
   const customerId = await customerForOrder(tx, order);
+  // Un pago de prueba nunca se factura: sin factura pendiente, nada de la facturación toma la venta.
+  const invoiceStatus = payment.liveMode ? "pending" : "not_required";
+  const saleNotes = payment.liveMode ? notes : [TEST_PAYMENT_NOTE, notes].filter(Boolean).join("\n");
   const [sale] = await tx
     .insert(sales)
     .values({
@@ -191,9 +196,9 @@ async function createSale(
       // `date_approved` puede faltar: la venta tiene que existir igual, y esa plata ya entró.
       paidOn: todayInArgentina(payment.approvedAt ?? now),
       dueAt: null,
-      invoiceStatus: "pending",
+      invoiceStatus,
       source: provider,
-      notes,
+      notes: saleNotes,
     })
     .returning({ id: sales.id });
   return sale.id;

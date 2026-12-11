@@ -300,7 +300,15 @@ export async function listSaleVouchers(db: Db, saleId: string): Promise<SaleVouc
 /** Si la factura de una venta en un ambiente deja emitir una nota de crédito desde su ficha, y cuánto queda por anular. */
 export type SaleCreditState =
   | { state: "no_invoice" | "pending_note" | "credited" }
-  | { state: "open"; invoiceNumber: number; pointOfSale: number; creditedArsMinor: number; remainingArsMinor: number };
+  | {
+      state: "open";
+      /** La factura que muestra el formulario: el envío la manda de vuelta y se compara al emitir. */
+      invoiceId: string;
+      invoiceNumber: number;
+      pointOfSale: number;
+      creditedArsMinor: number;
+      remainingArsMinor: number;
+    };
 
 /**
  * Lo que la ficha de la venta deja anular con una nota de crédito de su factura en `environment`: hace falta una
@@ -318,6 +326,7 @@ export function saleCreditState(vouchers: readonly SaleVoucherRow[], environment
   if (remainingArsMinor <= 0) return { state: "credited" };
   return {
     state: "open",
+    invoiceId: invoice.id,
     invoiceNumber: invoice.number,
     pointOfSale: invoice.pointOfSale,
     creditedArsMinor,

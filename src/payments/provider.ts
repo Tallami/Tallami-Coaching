@@ -22,6 +22,11 @@ export interface ProviderPayment {
   amountMinor: number;
   currency: string;
   approvedAt: Date | null;
+  /**
+   * `false` solo si la API dijo `live_mode: false` (un pago de prueba); un pago real, o uno sin el campo o con un
+   * valor que no es un booleano, es `true`. Sale de consultar la API, nunca del aviso.
+   */
+  liveMode: boolean;
 }
 
 export interface CheckoutRequest {

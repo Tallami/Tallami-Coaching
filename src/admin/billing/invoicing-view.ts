@@ -28,8 +28,8 @@ import {
 
 export type StatusView =
   | { on: true; environment: ArcaEnvironment; environmentLabel: string; pointOfSale: number }
-  /** Apagada: los nombres de lo que falta y, si lo hay, por qué está apagada aunque no falte nada. */
-  | { on: false; missing: string[]; reason?: string };
+  /** Apagada: los nombres de lo que falta. */
+  | { on: false; missing: string[] };
 
 export interface PendingVoucherView {
   id: string;
@@ -107,6 +107,8 @@ export interface SaleVoucherView {
 
 /** Lo que muestra el formulario de la nota de crédito de la ficha: de qué factura, cuánto se anuló y cuánto queda. */
 export interface SaleCreditView {
+  /** El id de la factura que anulan estas notas: el formulario lo manda de vuelta y se compara al emitir. */
+  invoiceId: string;
   /** "Factura C 00005-00000046". */
   invoice: string;
   credited: string;
@@ -161,11 +163,7 @@ function daysBetween(from: string, to: string): number {
 }
 
 export function toStatusView(setup: InvoicingSetup): StatusView {
-  if (!setup.on) {
-    return setup.reason === undefined
-      ? { on: false, missing: setup.missing }
-      : { on: false, missing: setup.missing, reason: setup.reason };
-  }
+  if (!setup.on) return { on: false, missing: setup.missing };
   const { environment, pointOfSale } = setup.config;
   return { on: true, environment, environmentLabel: ENVIRONMENT_LABELS[environment], pointOfSale };
 }
@@ -271,6 +269,7 @@ export async function loadSaleVouchersView(db: Db, saleId: string, setup: Invoic
     credit:
       credit?.state === "open"
         ? {
+            invoiceId: credit.invoiceId,
             invoice: `${VOUCHER_KIND_LABELS.invoice} ${formatVoucherNumber(credit.pointOfSale, credit.invoiceNumber)}`,
             credited: formatMoney(credit.creditedArsMinor, "ARS"),
             creditedMinor: credit.creditedArsMinor,

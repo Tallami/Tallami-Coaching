@@ -31,16 +31,11 @@ function offTitle({ missing }: OffStatus): string {
     : "Facturación automática: apagada";
 }
 
-/** Por qué está apagada (si hay un motivo además de lo que falta), qué pasa con las ventas y qué la vuelve a encender. */
-function offDescription({ missing, reason }: OffStatus): string {
-  const needed = [
-    ...(missing.length > 0 ? ["las variables que faltan"] : []),
-    ...(reason ? ["las credenciales de producción de Mercado Pago"] : []),
-  ];
+/** Qué pasa con las ventas mientras está apagada y qué la vuelve a encender. */
+function offDescription({ missing }: OffStatus): string {
   return [
-    reason ? `${reason}.` : "",
     "Las ventas se cobran igual y quedan por facturar a mano.",
-    needed.length > 0 ? `Cuando carguen ${needed.join(" y ")}, la facturación vuelve a encenderse sola.` : "",
+    missing.length > 0 ? "Cuando carguen las variables que faltan, la facturación vuelve a encenderse sola." : "",
   ]
     .filter(Boolean)
     .join(" ");

@@ -18,10 +18,11 @@
 // `--clear` va en una transacción y nunca borra datos reales: si una venta tuya
 // quedó atada a un alumno de ejemplo, ese alumno se queda (y el comando lo avisa).
 // Los comprobantes electrónicos de las ventas de ejemplo (los que deja, por ejemplo,
-// "Emitir todas" con el ARCA falso de `ARCA_ENVIRONMENT=local`) se borran con ellas:
-// solo existen en esta base local, y si quedaran la base no dejaría borrar la venta.
+// "Emitir todas" con el ARCA falso de `ARCA_ENVIRONMENT=local`) se borran con ellas,
+// pero solo los de `local` y `homologacion`, que no valen ante ARCA: si una venta de
+// ejemplo tiene uno de `produccion`, el comando se niega y no borra nada.
 
-import { and, eq, exists, gte, isNotNull, like, notExists, sql } from "drizzle-orm";
+import { and, eq, exists, gte, inArray, isNotNull, like, notExists, notInArray, sql } from "drizzle-orm";
 import { pathToFileURL } from "node:url";
 import {
   DEMO_CUSTOMER_ID_PREFIX,
@@ -85,6 +86,20 @@ export interface ClearResult extends SeedResult {
   keptCustomers: { id: string; name: string }[];
 }
 
+/** Un comprobante de ejemplo de un ambiente que vale ante ARCA: nunca se borra con los datos de ejemplo. */
+export class DemoClearRefusedError extends Error {
+  constructor(count: number) {
+    super(
+      `${count === 1 ? "Una venta de ejemplo tiene un comprobante" : `${count} ventas de ejemplo tienen comprobantes`} de producción: no se borra nada. ` +
+        "Los comprobantes de producción son de verdad y ARCA no los deshace; revisá esas ventas en el panel de Facturación.",
+    );
+    this.name = "DemoClearRefusedError";
+  }
+}
+
+/** Los ambientes de prueba, cuyos comprobantes de las ventas de ejemplo se pueden borrar. */
+const TRIAL_ENVIRONMENTS = ["local", "homologacion"] as const;
+
 type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
 
 const isDemoSale = like(sql`${sales.id}::text`, `${DEMO_SALE_ID_PREFIX}%`);
@@ -101,8 +116,15 @@ const isDemoSaleVoucher = like(sql`${electronicVouchers.saleId}::text`, `${DEMO_
  * `keptCustomers`.
  */
 async function removeDemoRows(tx: Tx): Promise<ClearResult> {
-  await tx.delete(electronicVouchers).where(and(isDemoSaleVoucher, isNotNull(electronicVouchers.associatedVoucherId)));
-  await tx.delete(electronicVouchers).where(isDemoSaleVoucher);
+  // Solo se borran comprobantes de prueba: si una venta de ejemplo tiene uno de producción, no se borra nada.
+  const binding = await tx
+    .select({ saleId: electronicVouchers.saleId })
+    .from(electronicVouchers)
+    .where(and(isDemoSaleVoucher, notInArray(electronicVouchers.environment, [...TRIAL_ENVIRONMENTS])));
+  if (binding.length > 0) throw new DemoClearRefusedError(new Set(binding.map((row) => row.saleId)).size);
+  const isDemoTrialVoucher = and(isDemoSaleVoucher, inArray(electronicVouchers.environment, [...TRIAL_ENVIRONMENTS]));
+  await tx.delete(electronicVouchers).where(and(isDemoTrialVoucher, isNotNull(electronicVouchers.associatedVoucherId)));
+  await tx.delete(electronicVouchers).where(isDemoTrialVoucher);
   const removedSales = await tx.delete(sales).where(isDemoSale).returning({ id: sales.id });
   const removedInterest = await tx
     .delete(interestEvents)

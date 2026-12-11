@@ -9,6 +9,7 @@ import {
 } from "@/admin/billing/review-data";
 import { issueCreditNote, issueSaleCreditNote } from "@/admin/billing/voucher-actions";
 import type { Db } from "@/db/client";
+import { isUuid } from "@/db/uuid";
 import { electronicVouchers, orders } from "@/db/schema";
 import type { InvoicingSetup } from "@/invoicing/config";
 import { creditSale, invoiceSale } from "@/invoicing/vouchers";
@@ -206,14 +207,18 @@ describe("the credit note form of the sale page", () => {
 
     const view = await loadSaleVouchersView(db, saleId, ON);
 
+    const invoiceId = await invoiceIdOf(saleId);
+    expect(invoiceId).toBeDefined();
     expect(saleCreditState(await listSaleVouchers(db, saleId), "produccion")).toEqual({
       state: "open",
       creditedArsMinor: 100_000,
       remainingArsMinor: INVOICE_TOTAL - 100_000,
       invoiceNumber: 46,
+      invoiceId,
       pointOfSale: 5,
     });
     expect(view.credit).toEqual({
+      invoiceId,
       invoice: "Factura C 00005-00000046",
       credited: "$ 1.000,00",
       creditedMinor: 100_000,
@@ -240,11 +245,22 @@ describe("the credit note form of the sale page", () => {
   });
 });
 
+/** El id de la Factura C de producción de la venta: lo que el formulario de la ficha manda junto con el monto. */
+async function invoiceIdOf(saleId: string): Promise<string | undefined> {
+  if (!isUuid(saleId)) return undefined;
+  return (await vouchersOf(db, saleId)).find((row) => row.kind === "invoice" && row.environment === "produccion")?.id;
+}
+
+/** El envío del formulario de la ficha, tal como lo dibujó la página: con el total anulado y la factura que mostraba. */
+async function submitFromSalePage(saleId: string, amountText: string, credited: number | undefined) {
+  return issueSaleCreditNote(db, emitter(), saleId, amountText, credited, await invoiceIdOf(saleId), NOW);
+}
+
 describe("issueSaleCreditNote", () => {
   test("issues a Nota de Crédito C for exactly the amount written, associated to the invoice", async () => {
     const saleId = await invoicedSale();
 
-    const outcome = await issueSaleCreditNote(db, emitter(), saleId, "1.500,50", 0, NOW);
+    const outcome = await submitFromSalePage(saleId, "1.500,50", 0);
 
     expect(outcome).toEqual({ tone: "ok", message: "Nota de crédito C 00005-00000001 emitida por $ 1.500,50." });
     const [invoice] = await vouchersOf(db, saleId);
@@ -262,7 +278,7 @@ describe("issueSaleCreditNote", () => {
   ])("an amount that is %s is a field error and issues nothing", async (_label, text, reason) => {
     const saleId = await invoicedSale();
 
-    const outcome = await issueSaleCreditNote(db, emitter(), saleId, text, 0, NOW);
+    const outcome = await submitFromSalePage(saleId, text, 0);
 
     expect(outcome.tone).toBe("error");
     expect(outcome.fieldErrors?.amount).toContain(reason);
@@ -275,7 +291,7 @@ describe("issueSaleCreditNote", () => {
     expect((await issueCreditNote(db, emitter(), saleId, "1000", 0, NOW)).tone).toBe("ok");
     expect(await listCreditsDue(db, CONFIG)).toEqual([]);
 
-    const second = await issueSaleCreditNote(db, emitter(), saleId, "2000", 100_000, NOW);
+    const second = await submitFromSalePage(saleId, "2000", 100_000);
 
     expect(second.tone).toBe("ok");
     expect((await creditNotesOf(db, saleId)).map((note) => note.amountArsMinor).sort()).toEqual([100_000, 200_000]);
@@ -288,9 +304,9 @@ describe("issueSaleCreditNote", () => {
 
   test("a form drawn before another note was issued is refused, and nothing is issued", async () => {
     const saleId = await invoicedSale();
-    await issueSaleCreditNote(db, emitter(), saleId, "1000", 0, NOW);
+    await submitFromSalePage(saleId, "1000", 0);
 
-    const stale = await issueSaleCreditNote(db, emitter(), saleId, "1000", 0, NOW);
+    const stale = await submitFromSalePage(saleId, "1000", 0);
 
     expect(stale).toMatchObject({ tone: "error", message: expect.stringContaining(STALE) });
     expect(await creditNotesOf(db, saleId)).toHaveLength(1);
@@ -300,17 +316,44 @@ describe("issueSaleCreditNote", () => {
     const saleId = await invoicedSale();
 
     for (const credited of [undefined, -1, 1.5]) {
-      expect((await issueSaleCreditNote(db, emitter(), saleId, "1000", credited, NOW)).message).toContain(STALE);
+      expect((await submitFromSalePage(saleId, "1000", credited)).message).toContain(STALE);
     }
     expect(await creditNotesOf(db, saleId)).toEqual([]);
+  });
+
+  test("a submit without the invoice the form was drawn with, or with another one, is refused, and nothing is issued", async () => {
+    const saleId = await invoicedSale();
+    const other = await invoicedSale();
+    const otherInvoice = await invoiceIdOf(other);
+
+    for (const invoiceId of [undefined, "", "no-es-un-id", otherInvoice, "00000000-0000-4000-8000-000000000000"]) {
+      const outcome = await issueSaleCreditNote(db, emitter(), saleId, "1000", 0, invoiceId, NOW);
+      expect(outcome.tone, String(invoiceId)).toBe("error");
+    }
+    expect(await creditNotesOf(db, saleId)).toEqual([]);
+    expect(await creditNotesOf(db, other)).toEqual([]);
+    expect(issuer.authorizeCalls.filter((call) => call.kind === "credit_note")).toEqual([]);
+  });
+
+  test("creditSale compares the invoice inside its locked transaction: the invoice of the environment is another one", async () => {
+    const saleId = await invoicedSale();
+    const invoiceId = await invoiceIdOf(saleId);
+    const unknown = "00000000-0000-4000-8000-000000000000";
+
+    const stale = await creditSale(db, issuer, CONFIG, saleId, { amountArsMinor: 1000, expectedInvoiceId: unknown }, NOW);
+    const same = await creditSale(db, issuer, CONFIG, saleId, { amountArsMinor: 1000, expectedInvoiceId: invoiceId }, NOW);
+
+    expect(stale).toBeNull();
+    expect(same).toMatchObject({ status: "authorized", amountArsMinor: 1000 });
+    expect(await creditNotesOf(db, saleId)).toHaveLength(1);
   });
 
   test("the same submit twice at once (two tabs) makes one note: the guard runs again inside the locked transaction", async () => {
     const saleId = await invoicedSale();
 
     const outcomes = await Promise.all([
-      issueSaleCreditNote(db, emitter(), saleId, "20000", 0, NOW),
-      issueSaleCreditNote(db, emitter(), saleId, "20000", 0, NOW),
+      submitFromSalePage(saleId, "20000", 0),
+      submitFromSalePage(saleId, "20000", 0),
     ]);
 
     expect(outcomes.map((outcome) => outcome.tone).sort()).toEqual(["error", "ok"]);
@@ -322,9 +365,9 @@ describe("issueSaleCreditNote", () => {
     const saleId = await invoicedSale();
     issuer.unavailable = true;
 
-    const first = await issueSaleCreditNote(db, emitter(), saleId, "1000", 0, NOW);
+    const first = await submitFromSalePage(saleId, "1000", 0);
     issuer.unavailable = false;
-    const second = await issueSaleCreditNote(db, emitter(), saleId, "1000", 100_000, NOW);
+    const second = await submitFromSalePage(saleId, "1000", 100_000);
 
     expect(first).toMatchObject({ tone: "warn", message: expect.stringContaining("pendiente en ARCA") });
     expect(second).toMatchObject({ tone: "error", message: expect.stringContaining("pendiente") });
@@ -335,7 +378,7 @@ describe("issueSaleCreditNote", () => {
     const saleId = await invoicedSale();
     await creditSale(db, issuer, CONFIG, saleId, {}, NOW);
 
-    const outcome = await issueSaleCreditNote(db, emitter(), saleId, "1000", INVOICE_TOTAL, NOW);
+    const outcome = await submitFromSalePage(saleId, "1000", INVOICE_TOTAL);
 
     expect(outcome).toMatchObject({ tone: "error", message: expect.stringContaining("anulada por completo") });
     expect(await creditNotesOf(db, saleId)).toHaveLength(1);
@@ -347,7 +390,7 @@ describe("issueSaleCreditNote", () => {
     const withoutVoucher = await insertCollectedSale(db);
 
     for (const id of [trialOnly, withoutVoucher, "no-es-un-id", "00000000-0000-4000-8000-000000000000"]) {
-      expect((await issueSaleCreditNote(db, emitter(), id, "1000", 0, NOW)).tone, id).toBe("error");
+      expect((await submitFromSalePage(id, "1000", 0)).tone, id).toBe("error");
     }
     expect(issuer.authorizeCalls).toEqual([]);
   });

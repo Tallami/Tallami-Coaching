@@ -90,14 +90,22 @@ export async function issueCreditNoteAction(saleId: string, formData: FormData):
 /**
  * "Emitir nota de crédito" de la ficha de una venta: por el monto en pesos que escribió Tallami (`amount`, obligatorio),
  * hasta lo que queda por anular de su factura. `credited` es lo que anulaban las notas de esa factura cuando se dibujó
- * el formulario, en centavos: si ya cambió, no se emite nada.
+ * el formulario, en centavos, e `invoiceId` la factura que mostraba: si alguno ya cambió, no se emite nada.
  */
 export async function issueSaleCreditNoteAction(saleId: string, formData: FormData): Promise<PanelOutcome> {
   await requireAdmin();
   const amount = formData.get("amount");
+  const invoiceId = formData.get("invoiceId");
   const credited = whole(formData, "credited");
   return withEmitter((db, emitter) =>
-    issueSaleCreditNote(db, emitter, saleId, typeof amount === "string" ? amount : "", credited),
+    issueSaleCreditNote(
+      db,
+      emitter,
+      saleId,
+      typeof amount === "string" ? amount : "",
+      credited,
+      typeof invoiceId === "string" ? invoiceId : undefined,
+    ),
   );
 }
 

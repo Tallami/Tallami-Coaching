@@ -186,6 +186,7 @@ describe("fetchPayment", () => {
       amountMinor: 4_500_000,
       currency: "ARS",
       approvedAt: new Date("2026-11-04T15:30:00.000Z"),
+      liveMode: true,
     });
     const [url, init] = vi.mocked(fetchWith).mock.calls[0] as [string, RequestInit];
     expect(url).toBe("https://api.mercadopago.com/v1/payments/123456789");
@@ -212,6 +213,31 @@ describe("fetchPayment", () => {
     const payment = await getMercadoPagoClient(fetchWith)?.fetchPayment("123456789");
 
     expect(payment).toMatchObject({ orderId: null, approvedAt: null });
+  });
+
+  describe("live_mode", () => {
+    async function liveModeOf(body: Record<string, unknown>): Promise<boolean | undefined> {
+      const fetchWith = fakeFetch(jsonResponse(body));
+      return (await getMercadoPagoClient(fetchWith)?.fetchPayment("123456789"))?.liveMode;
+    }
+
+    test("is false only for a boolean false (a test payment)", async () => {
+      expect(await liveModeOf(paymentBody({ live_mode: false }))).toBe(false);
+    });
+
+    test("is true for true, and for a missing, null or non-boolean value: anything but false counts as real", async () => {
+      expect(await liveModeOf(paymentBody({ live_mode: true }))).toBe(true);
+      expect(await liveModeOf(paymentBody())).toBe(true);
+      for (const odd of [null, "false", 0, "", [], {}]) {
+        expect(await liveModeOf(paymentBody({ live_mode: odd })), JSON.stringify(odd)).toBe(true);
+      }
+    });
+
+    test("also reads it from the payments found by order", async () => {
+      const fetchWith = fakeFetch(jsonResponse({ results: [paymentBody({ live_mode: false })] }));
+      const payment = await getMercadoPagoClient(fetchWith)?.findPaymentForOrder(ORDER_ID);
+      expect(payment?.liveMode).toBe(false);
+    });
   });
 
   test("returns null on 404 and for an id that is not a number, without asking", async () => {

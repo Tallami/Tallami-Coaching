@@ -145,7 +145,8 @@ async function invoiceVoucherFor(db: Db, config: InvoicingConfig, saleId: string
  * cualquier otro pedido no hace nada. `null` si la venta no tiene factura autorizada, si `requested` se pasa
  * de lo que falta, si hay otra pendiente o si `expectedCredited` (lo que anulaban las notas de la factura cuando
  * se armó el pedido: el panel lo manda desde el formulario) ya no es lo que anulan: otra nota se emitió mientras
- * tanto y repetir el pedido haría una segunda.
+ * tanto y repetir el pedido haría una segunda. Lo mismo si `expectedInvoiceId` (la factura que mostraba el formulario
+ * de la ficha de la venta) no es la factura autorizada de este ambiente.
  */
 async function creditNoteFor(
   db: Db,
@@ -154,6 +155,7 @@ async function creditNoteFor(
   requested: number | undefined,
   now: Date,
   expectedCredited?: number,
+  expectedInvoiceId?: string,
 ): Promise<Voucher | null> {
   return db.transaction(async (tx) => {
     const [invoice] = await tx
@@ -162,6 +164,7 @@ async function creditNoteFor(
       .where(and(ofSale(saleId, environment, "invoice"), eq(electronicVouchers.status, "authorized")))
       .for("no key update");
     if (!invoice) return null;
+    if (expectedInvoiceId !== undefined && expectedInvoiceId !== invoice.id) return null;
     const notes = await tx
       .select()
       .from(electronicVouchers)
@@ -327,7 +330,7 @@ export async function creditSale(
   issuer: VoucherIssuer,
   config: InvoicingConfig,
   saleId: string,
-  options: { amountArsMinor?: number; expectedCreditedArsMinor?: number } = {},
+  options: { amountArsMinor?: number; expectedCreditedArsMinor?: number; expectedInvoiceId?: string } = {},
   now: Date = new Date(),
 ): Promise<VoucherRow | null> {
   const requested = options.amountArsMinor;
@@ -341,6 +344,7 @@ export async function creditSale(
       requested,
       now,
       options.expectedCreditedArsMinor,
+      options.expectedInvoiceId,
     );
     if (!note) return null;
     if (note.status === "authorized") return toVoucherRow(note);

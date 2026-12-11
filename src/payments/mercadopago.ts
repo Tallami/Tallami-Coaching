@@ -6,6 +6,8 @@
 //   pago. Sus estados: approved, authorized, in_process, in_mediation, pending,
 //   rejected, cancelled, refunded, charged_back; `status_detail: partially_refunded`
 //   llega con el estado `approved`.
+// - El pago y el aviso traen `live_mode`: `true` en producción y `false` en pruebas. Solo se lee del pago que
+//   devuelve la API (nunca del cuerpo del aviso) y solo un `false` de verdad lo hace de prueba.
 // - El aviso (webhook) firma `id:<data.id>;request-id:<x-request-id>;ts:<ts>;` con
 //   HMAC-SHA256 en hexadecimal; el encabezado `x-signature` es `ts=…,v1=…`.
 //
@@ -159,6 +161,8 @@ function normalizePayment(body: Record<string, unknown>): ProviderPayment {
     amountMinor: Math.round(amount * MINOR_UNITS),
     currency: typeof body.currency_id === "string" ? body.currency_id : "",
     approvedAt: approved && !Number.isNaN(approved.getTime()) ? approved : null,
+    // Solo un `false` de verdad es de prueba: ante cualquier otra cosa, el pago cuenta como real.
+    liveMode: body.live_mode !== false,
   };
 }
 

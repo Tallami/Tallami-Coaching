@@ -11,6 +11,7 @@ import { getMonotributoSettings } from "@/admin/settings/read";
 import type { Db } from "@/db/client";
 import { customers, electronicVouchers, interestEvents, sales, settings } from "@/db/schema";
 import {
+  DemoClearRefusedError,
   SeedArgumentError,
   clearDemo,
   describeClearResult,
@@ -248,6 +249,47 @@ describe("clearDemo", () => {
     await db.insert(electronicVouchers).values(authorizedVoucher(demoSale.id, "invoice", 3));
     await expect(seedDemo(db, TODAY)).resolves.toBeDefined();
     expect(await db.select({ id: electronicVouchers.id }).from(electronicVouchers)).toEqual([{ id: realVoucher.id }]);
+  });
+
+  test("takes out the vouchers of homologación too: they are test vouchers", async () => {
+    const db = await createTestDb();
+    await seedDemo(db, TODAY);
+    const [demoSale] = buildDemoData(TODAY).sales;
+    await db.insert(electronicVouchers).values({ ...authorizedVoucher(demoSale.id, "invoice", 1), environment: "homologacion" });
+
+    await clearDemo(db);
+
+    expect(await db.select({ id: electronicVouchers.id }).from(electronicVouchers)).toEqual([]);
+    expect((await rowCounts(db)).sales).toBe(0);
+  });
+
+  test.each([
+    ["clearing", (db: Db) => clearDemo(db)],
+    ["seeding again", (db: Db) => seedDemo(db, TODAY)],
+  ])("%s refuses, in Spanish, when a demo sale has a voucher of produccion, and deletes nothing", async (_label, run) => {
+    const db = await createTestDb();
+    await seedDemo(db, TODAY);
+    const [demoSale] = buildDemoData(TODAY).sales;
+    const local = authorizedVoucher(demoSale.id, "invoice", 1);
+    await db.insert(electronicVouchers).values([local, { ...authorizedVoucher(demoSale.id, "invoice", 2), environment: "produccion" }]);
+    const before = await rowCounts(db);
+
+    await expect(run(db)).rejects.toThrow(DemoClearRefusedError);
+    await expect(run(db)).rejects.toThrow(/producción/);
+
+    expect(await rowCounts(db)).toEqual(before);
+    expect(await db.select({ id: electronicVouchers.id }).from(electronicVouchers)).toHaveLength(2);
+  });
+
+  test("a voucher of produccion on a real sale does not stop the clearing", async () => {
+    const db = await createTestDb();
+    const real = await addRealRows(db);
+    await db.insert(electronicVouchers).values({ ...authorizedVoucher(real.saleId, "invoice", 9), environment: "produccion" });
+    await seedDemo(db, TODAY);
+
+    await clearDemo(db);
+
+    expect(await db.select().from(electronicVouchers)).toHaveLength(1);
   });
 
   test("seeding again does not break because a real sale is tied to a demo student", async () => {

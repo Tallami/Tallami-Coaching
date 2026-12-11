@@ -91,6 +91,7 @@ function CreditBlock({ saleId, student, credit }: { saleId: string; student: str
           subject={`${credit.invoice} de ${student}`}
           remaining={credit.remaining}
           creditedMinor={credit.creditedMinor}
+          invoiceId={credit.invoiceId}
         />
       </div>
     </div>

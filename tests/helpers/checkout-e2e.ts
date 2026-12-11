@@ -59,7 +59,7 @@ export const SERVICE_CASES = [
 ] as const;
 
 /** El botón de cada opción de la pantalla de pago del servidor falso. */
-export type PaymentChoice = "Aprobar" | "Rechazar" | "Aprobar sin aviso";
+export type PaymentChoice = "Aprobar" | "Rechazar" | "Aprobar sin aviso" | "Aprobar (prueba)";
 
 /** Guarda los 1500 en el panel, si todavía no hay valor: la pantalla de confirmación lo lee directo de la base. */
 export async function ensureSharedRate(browser: Browser): Promise<void> {
