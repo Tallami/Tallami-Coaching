@@ -47,3 +47,10 @@
   - `.env.example` y la tarjeta del panel: sin el motivo de las credenciales de prueba.
 - [ ] **Step 4:** `DATABASE_URL= npx vitest run --maxWorkers=4`, `npx tsc --noEmit`, `npx eslint .` y `DATABASE_URL= npm run test:e2e` (los tres servidores) → PASAN. Anotar los totales.
 - [ ] **Step 5: Commit** `fix: un pago de prueba de Mercado Pago nunca se factura`.
+
+## Registro de la ejecución (2026-12-14)
+
+- Decisión: con una sola tarea, la revisión de la tarea (con el modelo más fuerte y el alcance de toda la rama) hizo también de revisión final. Si está mal: un problema que solo se ve mirando toda la rama se pudo escapar.
+- Decisión: "Volver a pendiente" se niega sobre una venta de prueba, reconocida por su nota. Borrar la nota a mano y después volverla a pendiente la saltea; una columna nueva no vale la pena. Si está mal: Tallami todavía puede forzar una factura real de una venta de prueba, a propósito.
+- Confirmado en la referencia de la API de Mercado Pago: `live_mode` viene en el pago (consultar un pago y buscar pagos) como booleano. Falta verlo en un pago de prueba real: el README lo pide como paso antes de pasar ARCA a producción.
+- Corrida final (c9f7da5): tipos y lint limpios, 6.418 unitarios, e2e 525 (principal) + 114 (datos de ejemplo) + 11 (seguridad).
