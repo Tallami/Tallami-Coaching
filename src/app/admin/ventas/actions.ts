@@ -8,6 +8,7 @@ import {
   ElectronicInvoiceError,
   InvoiceNotAllowedError,
   InvoiceNotCollectedError,
+  TestPaymentSaleError,
   markInvoicePending,
 } from "@/admin/billing/invoicing";
 import { invoiceUndoPath, type InvoiceUndoOutcome } from "@/admin/billing/saved-notice";
@@ -66,6 +67,7 @@ function undoRefusal(error: InvoiceNotAllowedError): InvoiceUndoOutcome {
   if (error instanceof ElectronicInvoiceError) {
     return error.state === "authorized" ? "electronic-authorized" : "electronic-pending";
   }
+  if (error instanceof TestPaymentSaleError) return "test-payment";
   // La venta tiene factura pero no está cobrada ni entregada: el aviso dice por qué.
   return error instanceof InvoiceNotCollectedError ? "not-collected" : "refused";
 }

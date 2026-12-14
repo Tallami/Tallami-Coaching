@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, test } from "vitest";
 import type { Db } from "@/db/client";
 import * as schema from "@/db/schema";
 import { customers, orders, portalAccounts, sales } from "@/db/schema";
-import { applyProviderPayment, type ApplyOutcome } from "@/payments/apply";
+import { applyProviderPayment, isTestPaymentSale, type ApplyOutcome } from "@/payments/apply";
 import type { PaymentStatus } from "@/payments/provider";
 import { createTestDb } from "../helpers/db";
 import { ORDER_ARS_MINOR, PAYMENT_ID, insertTestOrder, testPayment, type TestOrder } from "../helpers/orders";
@@ -653,6 +653,19 @@ describe("applyProviderPayment: a test payment (live_mode false) never needs an 
     const [sale] = await db.select().from(sales);
     expect(sale.notes).toContain(TEST_NOTE);
     expect(sale.notes).toContain("Reembolso parcial en");
+  });
+
+  test("isTestPaymentSale recognizes the note, alone or among other lines, and nothing else", async () => {
+    const order = await insertTestOrder(db);
+    await apply(order, "partially_refunded", { liveMode: false });
+    const [sale] = await db.select().from(sales);
+
+    expect(isTestPaymentSale(sale.notes)).toBe(true);
+    expect(isTestPaymentSale(TEST_NOTE)).toBe(true);
+    expect(isTestPaymentSale(`Otra nota\n${TEST_NOTE}`)).toBe(true);
+    for (const other of [null, "", "Pago real", "Reembolso parcial en Mercado Pago (pago 1)"]) {
+      expect(isTestPaymentSale(other), String(other)).toBe(false);
+    }
   });
 
   test("a later refund of a test sale leaves it as «no requiere factura»", async () => {

@@ -365,6 +365,9 @@ test("a test payment (live_mode false) is saved as «No requiere factura»: ARCA
     expect(text).toContain("No requiere");
     expect(text).not.toContain("Facturada");
     expect(text).not.toContain("Sin facturar");
+    // Y no se puede volver a pendiente: diría que se factura.
+    expect(text).toContain("Esta venta es de un pago de prueba de Mercado Pago: no se factura.");
+    expect(text).not.toContain("Volver a pendiente");
 
     // La tarea diaria (con su recuperación de los últimos 10 días) tampoco la factura: ARCA no recibió nada por ese importe.
     await runDailyTask(page.request);
@@ -626,8 +629,9 @@ test("a collected sale of a student from Argentina gets its Factura C from the l
 test("Emitir factura C of a sale issues nothing while an older sale of the last 10 days has no invoice, and names it", async ({
   browser,
 }) => {
-  // Las dos ventas se cobran hace 9 y 8 días: más viejas que cualquier venta de otro test del servidor compartido
-  // (las que cargan los demás son de hoy), y lejos del borde de los 10 días aunque la corrida cruce la medianoche.
+  // Las dos ventas se cobran hace 9 y 8 días: más viejas que las ventas que cargan los demás tests del servidor
+  // compartido (de hoy o, en una corrida que cruza la medianoche, de ayer), y lejos del borde de los 10 días aunque
+  // la corrida cruce la medianoche.
   // Al final se marcan como «No requiere factura» para no frenar el botón de otras.
   const older = uniqueName("Olivia anterior");
   const newer = uniqueName("Nico posterior");

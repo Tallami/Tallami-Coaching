@@ -55,6 +55,19 @@ describe("InvoicePanel", () => {
     expect(markup).not.toContain("Número");
   });
 
+  test("the sale of a test payment says it is not invoiced and has no button to undo, even when collected", () => {
+    const notes = "Pago de prueba de Mercado Pago: no se factura.";
+    for (const extra of [{}, { status: "delivered" as const }]) {
+      const markup = render({ invoiceStatus: "not_required", notes, ...extra });
+
+      expect(markup).toContain("No requiere");
+      expect(markup).toContain("Esta venta es de un pago de prueba de Mercado Pago: no se factura.");
+      expect(markup).not.toContain("Volver a pendiente");
+      expect(markup).not.toContain("<form");
+      expect(markup).not.toContain("<button");
+    }
+  });
+
   test("a collected sale that is pending points to Facturación and has nothing to undo", () => {
     const markup = render({ invoiceStatus: "pending" });
 

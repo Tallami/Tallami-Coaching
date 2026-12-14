@@ -33,6 +33,7 @@ import type { Db } from "@/db/client";
 import { customers, electronicVouchers, sales } from "@/db/schema";
 import { isUuid } from "@/db/uuid";
 import { SERVICE_DATE_MARGIN_DAYS, type ArcaEnvironment } from "@/invoicing/policy";
+import { TEST_PAYMENT_SALE_MESSAGE, isTestPaymentSale } from "@/payments/test-payment";
 
 export { MAX_INVOICE_BATCH } from "@/admin/billing/schema";
 
@@ -87,6 +88,17 @@ export class InvoiceNotCollectedError extends InvoiceNotAllowedError {
       "La venta no está cobrada ni entregada, así que su factura no se vuelve a pendiente desde acá. Si ya la emitiste en ARCA, anularla es con una nota de crédito, que se hace en ARCA.",
     );
     this.name = "InvoiceNotCollectedError";
+  }
+}
+
+/**
+ * La venta nació de un pago de prueba de Mercado Pago: nunca se factura, así que su «No requiere factura» no se
+ * deshace. Es un `InvoiceNotAllowedError`: quien ya maneja ese rechazo lo sigue manejando.
+ */
+export class TestPaymentSaleError extends InvoiceNotAllowedError {
+  constructor() {
+    super(1, TEST_PAYMENT_SALE_MESSAGE);
+    this.name = "TestPaymentSaleError";
   }
 }
 
@@ -256,6 +268,9 @@ export async function markInvoicePending(
   }
   // Una factura electrónica (autorizada o pendiente) no se deshace desde acá: se anula con una nota de crédito.
   await assertNoElectronicInvoice(db, [id.toLowerCase()]);
+  // Un pago de prueba nunca se factura: volverlo a pendiente lo dejaría al alcance de toda emisión.
+  const [stored] = await db.select({ notes: sales.notes }).from(sales).where(eq(sales.id, id.toLowerCase()));
+  if (stored && isTestPaymentSale(stored.notes)) throw new TestPaymentSaleError();
   const updated = await db
     .update(sales)
     .set({ invoiceStatus: "pending", invoiceType: null, invoiceNumber: null, invoicedOn: null })

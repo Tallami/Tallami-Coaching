@@ -43,7 +43,7 @@ function offDescription({ missing }: OffStatus): string {
 
 /**
  * Lo primero de Facturación: si la factura automática está encendida (y en qué ambiente de ARCA, con qué punto de
- * venta) o apagada, qué variables faltan (solo sus nombres, nunca sus valores) y, si lo hay, el motivo; y si a la
+ * venta) o apagada, qué variables faltan (solo sus nombres, nunca sus valores); y si a la
  * tarea diaria le falta su secreto. No muestra el CUIT ni los datos del emisor: esos van solo en el PDF.
  */
 export function InvoicingStatus({ status, pendingCount, dailyTask }: InvoicingStatusProps) {
@@ -74,7 +74,7 @@ export function InvoicingStatus({ status, pendingCount, dailyTask }: InvoicingSt
             <p className="mt-1 max-w-prose text-[0.9375rem] text-ink-2">
               {status.on
                 ? status.environment === "produccion"
-                  ? "Cada venta cobrada por Mercado Pago sale con su Factura C, y cada devolución total con su nota de crédito. Los PDF los ves abajo; el alumno solo ve el que le compartís."
+                  ? "Cada venta cobrada por Mercado Pago (un pago de prueba, no) sale con su Factura C, y cada devolución total con su nota de crédito. Los PDF los ves abajo; el alumno solo ve el que le compartís."
                   : "Estás en un ambiente de prueba: los comprobantes de acá no valen ante ARCA y no marcan las ventas como facturadas en producción."
                 : offDescription(status)}
             </p>

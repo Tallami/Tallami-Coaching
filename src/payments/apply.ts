@@ -20,6 +20,9 @@ import { linkAccountToCustomer } from "@/portal/accounts";
 import { markProPaymentLinkPaid } from "@/pro/payment-links";
 import type { OrderStatus } from "./policy";
 import type { PaymentStatus, ProviderPayment } from "./provider";
+import { TEST_PAYMENT_NOTE } from "./test-payment";
+
+export { isTestPaymentSale } from "./test-payment";
 
 export type ApplyOutcome =
   | { kind: "unknown-order" }
@@ -52,8 +55,6 @@ interface Application {
 const ORDER_CURRENCY = "ARS";
 /** Lo que un cobro en pesos guarda como "pesos por unidad de la moneda cobrada". */
 const ARS_PER_ARS = "1.0000";
-/** La nota de una venta que nace de un pago de prueba (`live_mode: false`): queda «No requiere factura». */
-const TEST_PAYMENT_NOTE = "Pago de prueba de Mercado Pago: no se factura.";
 /** País de quien paga en pesos con una cuenta argentina; Tallami lo puede corregir. */
 const BUYER_COUNTRY = "AR";
 

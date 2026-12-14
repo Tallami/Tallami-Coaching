@@ -5,6 +5,7 @@ import { addDays } from "@/admin/metrics/period";
 import type { Db } from "@/db/client";
 import { customers, deliveries, orders, portalAccounts, sales } from "@/db/schema";
 import type { EmailMessage } from "@/email/send";
+import { InvoiceNotAllowedError, markInvoicePending } from "@/admin/billing/invoicing";
 import { issueAllManualInvoices, issueManualInvoice } from "@/admin/billing/voucher-actions";
 import { invoicingAfterPayment, invoicingAfterSaleChange } from "@/invoicing/after-payment";
 import type { InvoicingSetup } from "@/invoicing/config";
@@ -473,6 +474,19 @@ describe("a test payment (live_mode false) never gets a voucher, whatever the co
     expect(direct).toBeNull();
     expect(await vouchersOf(db, testId)).toEqual([]);
     expect(issuer.authorizeCalls).toEqual([]);
+  });
+
+  test("it cannot be sent back to pending by hand, and a production daily run afterwards issues nothing for it", async () => {
+    const { testId, realId } = await testAndRealSales();
+
+    await expect(markInvoicePending(db, testId)).rejects.toThrow(InvoiceNotAllowedError);
+    await expect(markInvoicePending(db, testId)).rejects.toThrow(/pago de prueba de Mercado Pago: no se factura/);
+    await runDailyJobs(db, ISSUE_NOW, { setup: SETUP, issuer });
+
+    expect(await saleRow(db, testId)).toMatchObject({ invoiceStatus: "not_required" });
+    expect(await vouchersOf(db, testId)).toEqual([]);
+    expect(await vouchersOf(db, realId)).toHaveLength(1);
+    expect(issuer.authorizeCalls).toHaveLength(1);
   });
 
   test("moving it to «Cancelada» or «Reembolsada» emits no credit note, not even from the daily task", async () => {

@@ -5,9 +5,13 @@ import type { SaleRow } from "@/admin/sales/repository";
 import { ADMIN_ROUTES } from "@/admin/routes";
 import { InvoiceStatusBadge } from "@/admin/sales/status-badge";
 import { SubmitButton } from "@/components/admin/submit-button";
+import { TEST_PAYMENT_SALE_MESSAGE, isTestPaymentSale } from "@/payments/test-payment";
 
 interface InvoicePanelProps {
-  sale: Pick<SaleRow, "status" | "paidOn" | "invoiceStatus" | "invoiceType" | "invoiceNumber" | "invoicedOn">;
+  sale: Pick<SaleRow, "status" | "paidOn" | "invoiceStatus" | "invoiceType" | "invoiceNumber" | "invoicedOn"> & {
+    /** Las notas de la venta: una que nació de un pago de prueba no se vuelve a pendiente. */
+    notes?: string | null;
+  };
   /** Devuelve la factura de la venta a pendiente (la acción del servidor, ya con el id de la venta). */
   undoAction: (formData: FormData) => void | Promise<void>;
   /** Hoy en Argentina, "AAAA-MM-DD": una venta con fecha de cobro futura todavía no se puede facturar. */
@@ -83,7 +87,8 @@ function WhyNoUndo({ sale }: { sale: InvoicePanelProps["sale"] }) {
  */
 export function InvoicePanel({ sale, undoAction, today, electronic = null }: InvoicePanelProps) {
   const hasInvoiceState = sale.invoiceStatus === "issued" || sale.invoiceStatus === "not_required";
-  const canUndo = hasInvoiceState && isIncomeStatus(sale) && electronic === null;
+  const isTestPayment = isTestPaymentSale(sale.notes);
+  const canUndo = hasInvoiceState && isIncomeStatus(sale) && electronic === null && !isTestPayment;
 
   return (
     <section
@@ -135,6 +140,8 @@ export function InvoicePanel({ sale, undoAction, today, electronic = null }: Inv
             </SubmitButton>
           </form>
         </>
+      ) : isTestPayment ? (
+        <p className="mt-3 max-w-prose text-[0.9375rem] text-ink-2">{TEST_PAYMENT_SALE_MESSAGE}</p>
       ) : electronic !== null ? (
         <p className="mt-3 max-w-prose text-[0.9375rem] text-ink-2">
           <ElectronicNote electronic={electronic} />

@@ -5,6 +5,7 @@
 
 import { ELECTRONIC_INVOICE_MESSAGES } from "@/admin/billing/invoicing";
 import { ADMIN_ROUTES, saleHref } from "@/admin/routes";
+import { TEST_PAYMENT_SALE_MESSAGE } from "@/payments/test-payment";
 import { firstValue, type SearchParams } from "@/admin/ui/search-params";
 
 /** Hasta 4 dígitos: alcanza para el máximo de un lote (1000). */
@@ -40,7 +41,13 @@ export function invoicingNotice(params: SearchParams): string | null {
 }
 
 /** Qué pasó al volver una venta a pendiente: lo que lleva la dirección de la ficha de la venta. */
-export type InvoiceUndoOutcome = "done" | "refused" | "not-collected" | "electronic-authorized" | "electronic-pending";
+export type InvoiceUndoOutcome =
+  | "done"
+  | "refused"
+  | "not-collected"
+  | "electronic-authorized"
+  | "electronic-pending"
+  | "test-payment";
 
 export interface InvoiceUndoNotice {
   tone: "ok" | "error";
@@ -76,6 +83,7 @@ const UNDO_NOTICES: ReadonlyMap<string, InvoiceUndoNotice> = new Map([
   ],
   ["en-arca", { tone: "error", text: ELECTRONIC_INVOICE_MESSAGES.authorized }],
   ["pendiente-en-arca", { tone: "error", text: ELECTRONIC_INVOICE_MESSAGES.pending }],
+  ["pago-de-prueba", { tone: "error", text: TEST_PAYMENT_SALE_MESSAGE }],
 ]);
 
 const UNDO_PARAM_BY_OUTCOME: Record<InvoiceUndoOutcome, string> = {
@@ -84,6 +92,7 @@ const UNDO_PARAM_BY_OUTCOME: Record<InvoiceUndoOutcome, string> = {
   "not-collected": "no-cobrada",
   "electronic-authorized": "en-arca",
   "electronic-pending": "pendiente-en-arca",
+  "test-payment": "pago-de-prueba",
 };
 
 /** La dirección de la venta `id` a la que vuelve la acción de volver a pendiente. */

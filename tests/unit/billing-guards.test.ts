@@ -186,6 +186,31 @@ describe("the undo of an invoice with a session", () => {
     },
   );
 
+  test("the sale of a test payment is not undone through the action: it stays «no requiere» and the notice says why", async () => {
+    const db = await openDb();
+    const id = await seedSale(db);
+    await db
+      .update(sales)
+      .set({ invoiceStatus: "not_required", notes: "Pago de prueba de Mercado Pago: no se factura." })
+      .where(eq(sales.id, id));
+    const { markInvoicePendingAction } = await import("@/app/admin/ventas/actions");
+
+    await expect(markInvoicePendingAction(id)).rejects.toThrow(`NEXT_REDIRECT /admin/ventas/${id}?factura=pago-de-prueba`);
+
+    expect((await getSale(db, id))?.invoiceStatus).toBe("not_required");
+  });
+
+  test("a «no requiere factura» sale that is not from a test payment still goes back to pending", async () => {
+    const db = await openDb();
+    const id = await seedSale(db);
+    await db.update(sales).set({ invoiceStatus: "not_required" }).where(eq(sales.id, id));
+    const { markInvoicePendingAction } = await import("@/app/admin/ventas/actions");
+
+    await expect(markInvoicePendingAction(id)).rejects.toThrow(`NEXT_REDIRECT /admin/ventas/${id}?factura=pendiente`);
+
+    expect((await getSale(db, id))?.invoiceStatus).toBe("pending");
+  });
+
   test("an id that is not a uuid never reaches the database", async () => {
     vi.mocked(requireAdmin).mockResolvedValue(undefined);
     const { markInvoicePendingAction } = await import("@/app/admin/ventas/actions");

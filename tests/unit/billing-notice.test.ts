@@ -105,6 +105,14 @@ describe("invoiceUndoPath", () => {
     expect(invoiceUndoPath(ID, "not-collected")).toBe(`/admin/ventas/${ID}?factura=no-cobrada`);
     expect(invoiceUndoPath(ID, "electronic-authorized")).toBe(`/admin/ventas/${ID}?factura=en-arca`);
     expect(invoiceUndoPath(ID, "electronic-pending")).toBe(`/admin/ventas/${ID}?factura=pendiente-en-arca`);
+    expect(invoiceUndoPath(ID, "test-payment")).toBe(`/admin/ventas/${ID}?factura=pago-de-prueba`);
+  });
+
+  test("a test payment is not undone: the notice says why", () => {
+    expect(invoiceUndoNotice({ factura: "pago-de-prueba" })).toEqual({
+      tone: "error",
+      text: "Esta venta es de un pago de prueba de Mercado Pago: no se factura.",
+    });
   });
 
   test("an electronic invoice is not undone: the notices say it is in ARCA or waiting for it", () => {
@@ -119,7 +127,7 @@ describe("invoiceUndoPath", () => {
   });
 
   test("what it writes is what the notice reads", () => {
-    for (const outcome of ["done", "refused", "not-collected", "electronic-authorized", "electronic-pending"] as const) {
+    for (const outcome of ["done", "refused", "not-collected", "electronic-authorized", "electronic-pending", "test-payment"] as const) {
       const query = new URLSearchParams(invoiceUndoPath(ID, outcome).split("?")[1]);
 
       expect(invoiceUndoNotice(Object.fromEntries(query))).not.toBeNull();

@@ -570,7 +570,7 @@ Antes de cobrar de verdad, hacé una compra con las credenciales de prueba.
 1. Cargá el *Access Token* de prueba en `MERCADOPAGO_ACCESS_TOKEN` y volvé a desplegar.
 2. En la aplicación de Mercado Pago, en «Cuentas de prueba», creá una cuenta de prueba de comprador de Argentina ([Cuentas de prueba](https://www.mercadopago.com.ar/developers/es/docs/checkout-pro/additional-content/your-integrations/test/accounts)). Mercado Pago muestra su usuario, su contraseña y el código de verificación que pide al entrar.
 3. En una ventana privada, abrí la web, tocá un servicio, entrá con tu Discord o tu Google y pagá. En Mercado Pago entrá con la cuenta de prueba del comprador y pagá con una [tarjeta de prueba](https://www.mercadopago.com.ar/developers/es/docs/checkout-pro/additional-content/your-integrations/test/cards): como nombre del titular, `APRO` aprueba el pago y `OTHE` lo rechaza.
-4. Fijate que volvés al portal con el pago confirmado, que la venta aparece en Ventas (con «No requiere factura») y que te llegaron los dos emails (el tuyo y el del comprador).
+4. Fijate que volvés al portal con el pago confirmado, que la venta aparece en Ventas (con «No requiere factura») y que te llegaron los dos emails (el tuyo y el del comprador). Si dice otra cosa, Mercado Pago no lo marcó como de prueba: marcala vos «No requiere factura» y no pases ARCA a producción hasta saber por qué.
 5. Cuando todo ande, cambiá `MERCADOPAGO_ACCESS_TOKEN` por el de producción y volvé a desplegar. Las ventas de prueba quedaron como cobradas: abrilas y pasalas a «Cancelada» para que no cuenten como ingreso (las ventas no se borran). Pasarlas a «Cancelada» no emite ninguna nota de crédito: nunca tuvieron factura.
 
 **No se puede probar en `localhost`.** Mercado Pago no acepta direcciones `localhost` para volver al sitio después de pagar (`back_urls` con `auto_return`), y el aviso de pagos tampoco llega a tu compu. Probá en la dirección publicada o, si querés probar desde tu compu, con un túnel: un servicio que le da a tu `npm run dev` una dirección pública con `https`. En ese caso la vuelta va a la dirección del túnel, y esa misma dirección (con `/api/payments/mercadopago`) va en «URL modo pruebas».
@@ -628,6 +628,7 @@ Cada vez que Mercado Pago aprueba un pago (servicios y links de Temporada Pro), 
 
 Lo que **no** hace:
 
+- No factura los pagos de prueba de Mercado Pago (ver «Probar con usuarios de prueba»).
 - No factura las ventas del exterior (PayPal, cripto): esas siguen siendo Factura E hecha por vos en ARCA, y las anotás en el panel como siempre.
 - No factura solo lo que cargás a mano en Ventas: en "Facturación" tienen un botón "Emitir factura C" (para alumnos de Argentina), una por una o todas juntas.
 - No devuelve plata: los reembolsos se hacen en Mercado Pago; el sitio solo emite la nota de crédito.
@@ -669,7 +670,7 @@ Necesitás tu clave fiscal con **nivel de seguridad 3** (eso lo dice la guía de
    | `CRON_SECRET` | Un texto largo y al azar, para la tarea diaria (ver abajo) |
 
    Con `ARCA_ENVIRONMENT=homologacion` cargá el certificado de prueba; al pasar a `produccion`, el de producción (el de prueba no sirve ahí). Volvé a desplegar. En "Facturación", la tarjeta de arriba dice si la facturación está encendida (en prueba o en producción) o qué falta. Una factura de homologación no vale nada ante ARCA y **no cuenta** en el panel como facturada.
-7. **Pasar a producción.** Cambiá `ARCA_ENVIRONMENT` a `produccion` y cargá el certificado de producción en `ARCA_CERT` (la clave es la misma). Las compras de prueba de Mercado Pago no se facturan nunca (ver "Pagos" → "Probar con usuarios de prueba"), pero un pago real sí: desde ese momento factura de verdad. Antes de volver a desplegar, mirá el aviso de abajo.
+7. **Pasar a producción.** Cambiá `ARCA_ENVIRONMENT` a `produccion` y cargá el certificado de producción en `ARCA_CERT` (la clave es la misma). Hacelo después de ver «No requiere factura» en una compra de prueba. Las compras de prueba de Mercado Pago no se facturan nunca (ver "Pagos" → "Probar con usuarios de prueba"), pero un pago real sí: desde ese momento factura de verdad. Antes de volver a desplegar, mirá el aviso de abajo.
 
 > **Antes de encender la facturación en producción.** (1) **Nunca factures a mano con ese punto de venta**: el sitio numera las facturas de corrido, y una factura hecha a mano en el medio rompe el orden. Para lo que hagas a mano usá otro punto de venta. (2) La tarea diaria revisa las ventas de Mercado Pago de los **últimos 10 días** que no tienen factura y las factura. Si esas ventas ya las facturaste a mano en ARCA, marcalas antes en el panel (ver "Marcar facturas", en "Panel de admin"): si no, el repaso las factura de nuevo.
 
